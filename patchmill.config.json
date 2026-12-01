@@ -1,8 +1,8 @@
 {
   "host": {
     "provider": "github-gh",
-    "login": "rochecompaan",
-    "trustedAuthors": []
+    "login": "whitmo",
+    "trustedAuthors": ["whitmo"]
   },
   "labels": {
     "ready": "agent-ready",
@@ -14,7 +14,7 @@
   "paths": {
     "specsDir": "docs/specs",
     "plansDir": "docs/plans",
-    "worktreeDir": ".worktrees",
+    "worktreeDir": ".agents/worktrees",
     "runsDir": ".patchmill/runs"
   },
   "git": {
