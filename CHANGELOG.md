@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.4.0](https://github.com/rochecompaan/patchmill/compare/v1.3.0...v1.4.0) (2026-12-01)
+
+
+### Features
+
+* **kernel:** show a liveness line while a phase session runs ([#456](https://github.com/rochecompaan/patchmill/issues/456)) ([708c7ee](https://github.com/rochecompaan/patchmill/commit/708c7eef3ea3eed0e61684d4fd08166d394bcaad))
+
+
+### Bug Fixes
+
+* **kernel:** ask agents for readable Markdown in posted comments ([b9d70c9](https://github.com/rochecompaan/patchmill/commit/b9d70c95d585d6791cc88edb74f4ef0ac4256e10))
+* **release:** quote the release-notes skill description ([c6241dc](https://github.com/rochecompaan/patchmill/commit/c6241dc8a55f97b3cffb92452cb8d7a492731acf))
+
 ## [1.3.0](https://github.com/rochecompaan/patchmill/compare/v1.2.0...v1.3.0) (2026-11-29)
 
 
