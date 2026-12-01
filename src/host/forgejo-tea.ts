@@ -208,6 +208,29 @@ export class ForgejoHost implements Host, RepositorySetupHost {
       };
     });
   }
+  /** Feed-only issue detail with stable, paged reply IDs. */
+  async feedIssue(n: number) {
+    const raw = await this.api<RawIssue>(`/repos/{owner}/{repo}/issues/${n}`);
+    if (raw.pull_request) throw new Error(`Issue #${n} is a pull request`);
+    if (raw.number !== n) throw new Error(`Issue #${n} has wrong id`);
+    const comments = await this.pages<RawComment & { id: number }>(
+      `/repos/{owner}/{repo}/issues/${n}/comments`,
+    );
+    return {
+      ...mapIssue(raw),
+      comments: comments.map((comment) => ({
+        id: String(comment.id), author: comment.user.login, body: comment.body,
+        createdAt: comment.created_at, url: comment.html_url,
+      })),
+    };
+  }
+  async feedPulls(): Promise<PullRequest[]> {
+    return (await this.pages<RawPull>("/repos/{owner}/{repo}/pulls?state=all")).map(mapPull);
+  }
+  async feedPull(n: number): Promise<PullRequest> {
+    const raw = await this.api<RawPull>(`/repos/{owner}/{repo}/pulls/${n}`);
+    return mapPull(raw);
+  }
   async viewIssue(n: number): Promise<Issue> {
     const raw = await this.api<RawIssue>(`/repos/{owner}/{repo}/issues/${n}`);
     const comments = await this.pages<RawComment>(
