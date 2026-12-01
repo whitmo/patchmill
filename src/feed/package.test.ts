@@ -32,14 +32,14 @@ test(
   async () => {
     const root = await mkdtemp(join(tmpdir(), "feed-pack-"));
     try {
-      const tarball = run(project, "npm", [
+      const output = run(project, "npm", [
         "pack",
         "--pack-destination",
         root,
         "--silent",
-      ])
-        .split("\n")
-        .at(-1)!;
+      ]);
+      const tarball = output.match(/patchmill-[\d.]+\.tgz\b/g)?.at(-1);
+      assert.ok(tarball, `npm pack did not report a tarball: ${output}`);
       await writeFile(
         join(root, "package.json"),
         JSON.stringify({ type: "module" }),
