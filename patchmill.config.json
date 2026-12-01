@@ -18,7 +18,7 @@
     "runsDir": ".patchmill/runs"
   },
   "git": {
-    "baseBranch": null
+    "baseBranch": "feature/dstask-host-plugin"
   },
   "skills": {
     "triage": ".patchmill/skills/patchmill-issue-triage",
