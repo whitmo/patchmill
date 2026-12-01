@@ -168,6 +168,21 @@ for (const raw of [null, [], "config", 4, true, undefined]) {
   });
 }
 
+test("parseConfig accepts plugin path and string options", () => {
+  const config = parseConfig({
+    host: {
+      plugin: "tools/host.cjs",
+      pluginOptions: { context: "pm-project" },
+    },
+  });
+  assert.equal(config.host.plugin, "tools/host.cjs");
+  assert.deepEqual(config.host.pluginOptions, { context: "pm-project" });
+  assert.throws(
+    () => parseConfig({ host: { pluginOptions: { context: 123 } } }),
+    /host.pluginOptions/,
+  );
+});
+
 test("parseConfig accepts nullable baseBranch and both host providers", () => {
   assert.equal(parseConfig({ git: { baseBranch: null } }).git.baseBranch, null);
   assert.equal(

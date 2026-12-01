@@ -13,7 +13,13 @@ export type LabelsConfig = {
 };
 export type PatchmillConfig = {
   cleanupHook?: string;
-  host: { provider: HostProviderId; login: string; trustedAuthors: string[] };
+  host: {
+    provider: HostProviderId;
+    login: string;
+    trustedAuthors: string[];
+    plugin?: string;
+    pluginOptions?: Record<string, string>;
+  };
   labels: LabelsConfig;
   paths: {
     specsDir: string;
@@ -118,10 +124,13 @@ type Kind =
   | "boolean"
   | "string[]"
   | "string|null"
-  | "number|null";
+  | "number|null"
+  | "string-map";
 const schema: { path: string; kind: Kind }[] = [
   { path: "cleanupHook", kind: "string" },
   { path: "host.provider", kind: "string" },
+  { path: "host.plugin", kind: "string" },
+  { path: "host.pluginOptions", kind: "string-map" },
   { path: "host.login", kind: "string" },
   { path: "host.trustedAuthors", kind: "string[]" },
   { path: "labels.ready", kind: "string" },
@@ -235,6 +244,11 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 function matches(value: unknown, kind: Kind): boolean {
+  if (kind === "string-map")
+    return (
+      isObject(value) &&
+      Object.values(value).every((item) => typeof item === "string")
+    );
   if (kind === "string[]") {
     return (
       Array.isArray(value) && value.every((item) => typeof item === "string")
