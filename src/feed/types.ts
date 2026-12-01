@@ -1,7 +1,11 @@
 import type { StatusUpdate, WorkflowStatus } from "../kernel/workflow-state.ts";
 
 /** A native ID is opaque outside its source and entity kind. */
-export function feedKey(source: string, kind: "workItem" | "proposal", id: string): string {
+export function feedKey(
+  source: string,
+  kind: "workItem" | "proposal",
+  id: string,
+): string {
   if (!source.trim()) throw new Error("Feed source must not be empty");
   if (!id.trim()) throw new Error("Feed id must not be empty");
   return JSON.stringify([source, kind, id]);

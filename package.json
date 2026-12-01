@@ -38,6 +38,12 @@
   "license": "Apache-2.0",
   "description": "An agent-driven software factory where humans and agents collaborate to preserve software craftsmanship.",
   "type": "module",
+  "exports": {
+    "./feed": {
+      "types": "./dist/src/feed/index.d.ts",
+      "import": "./dist/src/feed/index.js"
+    }
+  },
   "bin": {
     "patchmill": "dist/bin/patchmill.js"
   },
@@ -46,7 +52,7 @@
     "triage": "node bin/patchmill.ts triage",
     "run-once": "node bin/patchmill.ts run-once",
     "check:dependencies": "npm ls --depth=0",
-    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && tsc -p tsconfig.feed-types.json",
     "prepack": "npm run build",
     "lint": "npm run format:check && npm run lint:ts && npm run lint:md",
     "lint:ts": "eslint \"{bin,src,test-support}/**/*.ts\" \"web/**/*.js\" --max-warnings=0",

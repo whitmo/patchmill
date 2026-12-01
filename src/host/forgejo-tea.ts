@@ -219,13 +219,18 @@ export class ForgejoHost implements Host, RepositorySetupHost {
     return {
       ...mapIssue(raw),
       comments: comments.map((comment) => ({
-        id: String(comment.id), author: comment.user.login, body: comment.body,
-        createdAt: comment.created_at, url: comment.html_url,
+        id: String(comment.id),
+        author: comment.user.login,
+        body: comment.body,
+        createdAt: comment.created_at,
+        url: comment.html_url,
       })),
     };
   }
   async feedPulls(): Promise<PullRequest[]> {
-    return (await this.pages<RawPull>("/repos/{owner}/{repo}/pulls?state=all")).map(mapPull);
+    return (
+      await this.pages<RawPull>("/repos/{owner}/{repo}/pulls?state=all")
+    ).map(mapPull);
   }
   async feedPull(n: number): Promise<PullRequest> {
     const raw = await this.api<RawPull>(`/repos/{owner}/{repo}/pulls/${n}`);

@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  mkdtemp,
+  rm,
+  writeFile,
+  mkdir,
+  readdir,
+  symlink,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+
+const project = resolve(import.meta.dirname, "../..");
+function run(cwd: string, command: string, args: string[]) {
+  const result = spawnSync(command, args, {
+    cwd,
+    encoding: "utf8",
+    timeout: 180_000,
+  });
+  assert.equal(
+    result.status,
+    0,
+    `${command} ${args.join(" ")}: ${result.stderr}\n${result.stdout}`,
+  );
+  return result.stdout.trim();
+}
+test(
+  "normal npm pack exports installed Feed runtime and declarations",
+  { timeout: 240_000 },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "feed-pack-"));
+    try {
+      const tarball = run(project, "npm", [
+        "pack",
+        "--pack-destination",
+        root,
+        "--silent",
+      ])
+        .split("\n")
+        .at(-1)!;
+      await writeFile(
+        join(root, "package.json"),
+        JSON.stringify({ type: "module" }),
+      );
+      const modules = join(root, "node_modules");
+      await mkdir(join(modules, "patchmill"), { recursive: true });
+      run(root, "tar", [
+        "-xzf",
+        tarball,
+        "-C",
+        join(modules, "patchmill"),
+        "--strip-components=1",
+      ]);
+      // Link already-installed dependencies; the subject remains the packed tarball.
+      for (const entry of await readdir(join(project, "node_modules"))) {
+        if (entry.startsWith(".")) continue;
+        await symlink(
+          join(project, "node_modules", entry),
+          join(modules, entry),
+        );
+      }
+      await mkdir(join(root, "external-feed"));
+      await writeFile(
+        join(root, "external-feed", "index.cjs"),
+        `module.exports = ({options}) => ({source: options.source, listWorkItems: async () => [], getWorkItem: async id => ({id}), getProposal: async id => ({id}), addReply: async () => '', setStatus: async () => [], updateProposalBody: async () => {}})`,
+      );
+      await writeFile(
+        join(root, "read.mjs"),
+        `import { loadFeed, feedKey, createGitHubFeed, createForgejoFeed } from 'patchmill/feed'; const f = loadFeed({repoRoot: process.cwd(), plugin: './external-feed/index.cjs', options: {source: 'outside'}}); if ((await f.getWorkItem('task-uuid')).id !== 'task-uuid' || (await f.getProposal('pr-uuid')).id !== 'pr-uuid' || !feedKey('outside','workItem','task-uuid') || !createGitHubFeed || !createForgejoFeed) throw Error('bad export');`,
+      );
+      run(root, "node", ["read.mjs"]);
+      await writeFile(
+        join(root, "read.ts"),
+        `import type { Feed, WorkItem, Proposal } from 'patchmill/feed'; import { feedKey } from 'patchmill/feed'; declare const feed: Feed; declare const work: WorkItem; declare const pr: Proposal; feed.getWorkItem(work.id); feed.getProposal(pr.id); feedKey(feed.source, 'workItem', 'task-uuid');`,
+      );
+      run(root, join(project, "node_modules", ".bin", "tsc"), [
+        "--noEmit",
+        "--module",
+        "NodeNext",
+        "--moduleResolution",
+        "NodeNext",
+        "--target",
+        "ES2024",
+        "--skipLibCheck",
+        "read.ts",
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
