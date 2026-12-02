@@ -341,3 +341,23 @@ test("writes validate issues and recheck proposal ownership", async () => {
   await assert.rejects(feed.updateProposalBody("9", "new"), /not owned/);
   assert.ok(!events.includes("update:new"));
 });
+
+test("provider rejects unsupported canonical writes without making a Host call", async () => {
+  const { feed, events } = fixture();
+  await assert.rejects(
+    feed.create({
+      kind: "comment",
+      parent: { source: feed.source, kind: "request", id: "7" },
+      body: "reply",
+    }),
+    /unsupported/i,
+  );
+  await assert.rejects(
+    feed.update(
+      { source: feed.source, kind: "request", id: "7" },
+      { status: "ready" },
+    ),
+    /unsupported/i,
+  );
+  assert.deepEqual(events, []);
+});

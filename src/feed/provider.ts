@@ -7,7 +7,15 @@ import { createWorkflowState } from "../kernel/workflow-factory.ts";
 import { LocalWorkflowState } from "../kernel/local-workflow.ts";
 import { StateStore, stateDir } from "../state/store.ts";
 import type { StatusUpdate } from "../kernel/workflow-state.ts";
-import type { Feed, Proposal, Reply, WorkItem } from "./types.ts";
+import type {
+  Feed,
+  LegacyFeed,
+  LegacyProposal,
+  LegacyReply,
+  LegacyWorkItem,
+  Request,
+  FeedRef,
+} from "./types.ts";
 
 export type FeedIssue = Omit<Issue, "comments"> & {
   comments: (Issue["comments"][number] & { id: string })[];
@@ -45,7 +53,7 @@ export function providerFeed(
   provider: "github" | "forgejo",
   input: ProviderInput,
   host: FeedHost,
-): Feed {
+): Feed & LegacyFeed {
   if (!/^[^/\s]+\/[^/\s]+$/.test(input.repository))
     throw new Error("Invalid issue repository");
   const base = new URL(input.instance);
@@ -128,7 +136,7 @@ export function providerFeed(
     if (n !== undefined) await host.feedIssue(n);
     return n;
   }
-  function mapProposal(pr: PullRequest, n: number): Proposal {
+  function mapProposal(pr: PullRequest, n: number): LegacyProposal {
     return {
       url: pr.url,
       state: pr.state,
@@ -142,15 +150,18 @@ export function providerFeed(
       headRepository: pr.headRepository!,
     };
   }
-  async function proposals(n: number): Promise<Proposal[]> {
-    const results: Proposal[] = [];
+  async function proposals(n: number): Promise<LegacyProposal[]> {
+    const results: LegacyProposal[] = [];
     for (const pr of await host.feedPulls()) {
       if (branchIssue(pr.headBranch) !== n) continue;
       if ((await owned(pr)) === n) results.push(mapProposal(pr, n));
     }
     return results;
   }
-  async function mapItem(issue: Issue, complete = false): Promise<WorkItem> {
+  async function mapItem(
+    issue: Issue,
+    complete = false,
+  ): Promise<LegacyWorkItem> {
     const comments = complete ? (issue as FeedIssue).comments : [];
     const tracked = await workflow.issue(issue.number);
     return {
@@ -164,7 +175,7 @@ export function providerFeed(
       state: issue.state,
       status: tracked.status,
       replies: comments.map(
-        (comment): Reply => ({
+        (comment): LegacyReply => ({
           id: comment.id,
           author: comment.author,
           body: comment.body,
@@ -181,7 +192,7 @@ export function providerFeed(
     if (issue.number !== n) throw new Error(`Feed ${source}: wrong issue id`);
     return issue;
   }
-  async function proposal(id: string): Promise<Proposal> {
+  async function proposal(id: string): Promise<LegacyProposal> {
     await checkRepository();
     const pr = await host.feedPull(number(id)); // Provider method rejects issue-as-PR.
     if (pr.number !== number(id))
@@ -191,21 +202,37 @@ export function providerFeed(
       throw new Error(`Proposal ${id} is not owned by this Feed`);
     return mapProposal(pr, n);
   }
-  return {
+  function mapRequest(old: LegacyWorkItem): Request {
+    return {
+      kind: "request",
+      ref: { source, kind: "request", id: old.id },
+      title: old.title,
+      body: old.body,
+      author: old.author,
+      createdAt: old.createdAt,
+      url: old.url,
+      state: old.state,
+      status: old.status,
+      revision: createHash("sha256")
+        .update(JSON.stringify([old.title, old.body, old.state, old.status]))
+        .digest("hex"),
+    };
+  }
+  const legacy: LegacyFeed = {
     source,
     async listWorkItems() {
       await checkRepository();
       await workflow.sync();
       const issues = await workflow.openIssues();
       const push = await host.pushRepository();
-      const grouped = new Map<number, Proposal[]>();
+      const grouped = new Map<number, LegacyProposal[]>();
       for (const pr of await host.feedPulls()) {
         const n = associatedIssue(pr, push);
         if (n !== undefined && issues.some((issue) => issue.number === n))
           grouped.set(n, [...(grouped.get(n) ?? []), mapProposal(pr, n)]);
       }
       return issues.map(
-        (issue): WorkItem => ({
+        (issue): LegacyWorkItem => ({
           id: String(issue.number),
           source,
           title: issue.title,
@@ -254,6 +281,25 @@ export function providerFeed(
     async updateProposalBody(id, body) {
       await proposal(id); // Re-fetch and verify immediately before mutation.
       await host.updatePullRequestBody(number(id), body);
+    },
+  };
+  return {
+    ...legacy,
+    source,
+    describe: () => ({ read: ["request"], write: [] }),
+    async list() {
+      return { items: (await legacy.listWorkItems()).map(mapRequest) };
+    },
+    async get(ref: FeedRef) {
+      if (ref.source !== source || ref.kind !== "request")
+        throw new Error("Unsupported Feed reference");
+      return mapRequest(await legacy.getWorkItem(ref.id));
+    },
+    async create() {
+      throw new Error("Unsupported Feed create operation");
+    },
+    async update() {
+      throw new Error("Unsupported Feed update operation");
     },
   };
 }

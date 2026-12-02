@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { isAbsolute, resolve, join } from "node:path";
-import type { Feed } from "./types.ts";
+import type { LegacyFeed } from "./types.ts";
 
 /** Programmatic operator-selected plugin loading; never derived from issue content. */
 export function loadFeed(input: {
@@ -8,7 +8,7 @@ export function loadFeed(input: {
   plugin: string;
   options: Record<string, string>;
   load?: (path: string) => unknown;
-}): Feed {
+}): LegacyFeed {
   if (!input.plugin.trim()) throw new Error("Feed plugin path is empty");
   const require = createRequire(join(resolve(input.repoRoot), "package.json"));
   const path =
@@ -42,8 +42,8 @@ export function loadFeed(input: {
   if (
     !feed ||
     typeof feed !== "object" ||
-    typeof (feed as Feed).source !== "string" ||
-    !(feed as Feed).source.trim() ||
+    typeof (feed as LegacyFeed).source !== "string" ||
+    !(feed as LegacyFeed).source.trim() ||
     ![
       "listWorkItems",
       "getWorkItem",
@@ -58,5 +58,5 @@ export function loadFeed(input: {
     )
   )
     throw new Error(`Feed plugin returned an invalid Feed: ${path}`);
-  return feed as Feed;
+  return feed as LegacyFeed;
 }

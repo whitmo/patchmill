@@ -68,12 +68,12 @@ test(
       );
       await writeFile(
         join(root, "read.mjs"),
-        `import { loadFeed, feedKey, createGitHubFeed, createForgejoFeed } from 'patchmill/feed'; const f = loadFeed({repoRoot: process.cwd(), plugin: './external-feed/index.cjs', options: {source: 'outside'}}); if ((await f.getWorkItem('task-uuid')).id !== 'task-uuid' || (await f.getProposal('pr-uuid')).id !== 'pr-uuid' || !feedKey('outside','workItem','task-uuid') || !createGitHubFeed || !createForgejoFeed) throw Error('bad export');`,
+        `import { loadFeed, feedKey, createGitHubFeed, createForgejoFeed } from 'patchmill/feed'; const f = loadFeed({repoRoot: process.cwd(), plugin: './external-feed/index.cjs', options: {source: 'outside'}}); if ((await f.getWorkItem('task-uuid')).id !== 'task-uuid' || (await f.getProposal('pr-uuid')).id !== 'pr-uuid' || !feedKey({source: 'outside', kind: 'request', id: 'task-uuid'}) || !createGitHubFeed || !createForgejoFeed) throw Error('bad export');`,
       );
       run(root, "node", ["read.mjs"]);
       await writeFile(
         join(root, "read.ts"),
-        `import type { Feed, WorkItem, Proposal } from 'patchmill/feed'; import { feedKey } from 'patchmill/feed'; declare const feed: Feed; declare const work: WorkItem; declare const pr: Proposal; feed.getWorkItem(work.id); feed.getProposal(pr.id); feedKey(feed.source, 'workItem', 'task-uuid');`,
+        `import type { Feed, FeedItem, FeedRef, Proposal } from 'patchmill/feed'; import { feedKey, parseFeedKey } from 'patchmill/feed'; declare const feed: Feed; declare const item: FeedItem; declare const ref: FeedRef; declare const pr: Proposal; feed.get(ref); feed.create({kind: 'comment', parent: ref, body: 'hi'}); if (item.kind === 'comment') item.parent; pr.headBranch; parseFeedKey(feedKey(ref));`,
       );
       run(root, join(project, "node_modules", ".bin", "tsc"), [
         "--noEmit",

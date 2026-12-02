@@ -1,9 +1,15 @@
-export { feedKey } from "./types.ts";
+export { feedKey, parseFeedKey } from "./types.ts";
 export type {
   Feed,
-  WorkItem,
+  FeedRef,
+  FeedItem,
+  FeedKind,
+  FeedCreate,
+  FeedUpdate,
+  FeedDescription,
+  Request,
+  Comment,
   Proposal,
-  Reply,
   StatusUpdate,
   WorkflowStatus,
 } from "./types.ts";

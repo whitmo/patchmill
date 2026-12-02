@@ -1,15 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { feedKey } from "./types.ts";
+import { feedKey, parseFeedKey } from "./types.ts";
 
-test("source, kind, and native ID make a collision-free identity", () => {
-  const key = feedKey("a", "workItem", "task-uuid");
-  assert.notEqual(key, feedKey("b", "workItem", "task-uuid"));
-  assert.notEqual(key, feedKey("a", "proposal", "task-uuid"));
+test("source, canonical kind and opaque ID identify a FeedItem", () => {
+  const ref = {
+    source: "github/o/repo",
+    kind: "request" as const,
+    id: 'path/../"日本語',
+  };
+  assert.deepEqual(parseFeedKey(feedKey(ref)), ref);
+  assert.notEqual(feedKey(ref), feedKey({ ...ref, kind: "proposal" }));
   assert.notEqual(
-    feedKey("a:b", "workItem", "7"),
-    feedKey("a", "workItem", "b:7"),
+    feedKey(ref),
+    feedKey({ ...ref, source: "github/other/repo" }),
   );
-  assert.throws(() => feedKey(" ", "workItem", "7"), /source/);
-  assert.throws(() => feedKey("a", "workItem", ""), /id/);
+  assert.throws(() => feedKey({ ...ref, source: " " }), /source/);
+  assert.throws(() => feedKey({ ...ref, id: "" }), /id/);
+  assert.throws(() => parseFeedKey('["x","reply","1"]'), /kind/);
+  assert.throws(() => parseFeedKey('["x","request"]'), /reference/);
 });
