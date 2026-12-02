@@ -1,0 +1,233 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import { test } from "node:test";
+import { DEFAULT_CONFIG } from "../../config/config.ts";
+import type { Feed, Request, Comment } from "../../feed/types.ts";
+import type { WorktreeInput } from "../git.ts";
+import type { PhaseLaunch, PhaseRun } from "../launch.ts";
+import { FeedQueue } from "./queue.ts";
+import { runOneFeedItem } from "./run.ts";
+
+const request: Request = {
+  kind: "request",
+  ref: { source: "github:o/repo", kind: "request", id: "../../outside?" },
+  title: "Task",
+  body: "work",
+  author: "human",
+  createdAt: "2026-01-01",
+  revision: "one",
+  state: "open",
+  status: "ready",
+};
+const comment: Comment = {
+  kind: "comment",
+  ref: { source: request.ref.source, kind: "comment", id: "r1" },
+  parent: request.ref,
+  author: "reviewer",
+  body: "related context",
+  createdAt: "2026-01-02",
+  revision: "one",
+};
+const done: PhaseRun = {
+  result: { ok: true, result: { status: "done", summary: "code ready" } },
+  session: { exitCode: 0, timedOut: false, aborted: false },
+};
+async function setup() {
+  const root = await mkdtemp(join(tmpdir(), "feed-run-"));
+  const calls: string[] = [];
+  const worktrees: WorktreeInput[] = [];
+  const launches: PhaseLaunch[] = [];
+  let failStatus = false;
+  let interrupt = false;
+  const feed: Feed = {
+    source: request.ref.source,
+    describe: () => ({ read: ["request", "comment"], write: ["request"] }),
+    list: async () => ({ items: [request, comment] }),
+    get: async () => request,
+    create: async () => {
+      throw Error("unused");
+    },
+    update: async (_ref, change) => {
+      calls.push(`status:${change.status}`);
+      if (failStatus) throw Error("status unavailable");
+      return request;
+    },
+  };
+  const git = {
+    fetch: async () => {
+      calls.push("fetch");
+    },
+    remoteDefaultBranch: async () => "main",
+    ensureWorktree: async (input: WorktreeInput) => {
+      worktrees.push(input);
+      return "created" as const;
+    },
+  };
+  const launch = async (input: PhaseLaunch): Promise<PhaseRun> => {
+    launches.push(input);
+    if (interrupt) throw Error("interrupted");
+    return done;
+  };
+  const deps = {
+    feed,
+    git,
+    launch,
+    queue: new FeedQueue(root),
+    repoRoot: root,
+    config: {
+      ...DEFAULT_CONFIG,
+      paths: { ...DEFAULT_CONFIG.paths, worktreeDir: ".agents/worktrees" },
+    },
+  };
+  return {
+    root,
+    calls,
+    worktrees,
+    launches,
+    deps,
+    failStatus: () => {
+      failStatus = true;
+    },
+    interrupt: (value: boolean) => {
+      interrupt = value;
+    },
+  };
+}
+
+test("ready request runs in a safe worktree with Feed context and no numeric issue", async () => {
+  const f = await setup();
+  try {
+    const outcome = await runOneFeedItem(request.ref, f.deps, {});
+    assert.equal(outcome.status, "ready-to-publish");
+    assert.equal(f.worktrees.length, 1);
+    const input = f.worktrees[0]!;
+    assert.ok(relative(f.root, input.path).startsWith(".agents/worktrees/"));
+    assert.ok(!input.path.includes(".."));
+    assert.match(input.branch, /^agent\/feed-request-/);
+    assert.match(f.launches[0]!.envelope, /related context/);
+    assert.match(f.launches[0]!.envelope, /github:o\/repo/);
+    assert.deepEqual(f.calls, ["status:inProgress", "fetch"]);
+    assert.equal(await f.deps.queue.next(), null);
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test("interruption keeps pending intake and resumes existing worktree without duplicate status write", async () => {
+  const f = await setup();
+  try {
+    f.interrupt(true);
+    await assert.rejects(
+      runOneFeedItem(request.ref, f.deps, {}),
+      /interrupted/,
+    );
+    assert.deepEqual((await f.deps.queue.next())?.ref, request.ref);
+    f.interrupt(false);
+    const outcome = await runOneFeedItem(
+      request.ref,
+      { ...f.deps, queue: new FeedQueue(f.root) },
+      {},
+    );
+    assert.equal(outcome.status, "ready-to-publish");
+    assert.equal(
+      f.calls.filter((call) => call === "status:inProgress").length,
+      1,
+    );
+    assert.deepEqual(f.worktrees[0], f.worktrees[1]);
+    assert.match(f.launches[1]!.envelope, /Resume/i);
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test("status write failure stops before Git/Pi and leaves work queued", async () => {
+  const f = await setup();
+  try {
+    f.failStatus();
+    await assert.rejects(
+      runOneFeedItem(request.ref, f.deps, {}),
+      /status unavailable/,
+    );
+    assert.deepEqual(f.calls, ["status:inProgress"]);
+    assert.equal(f.launches.length, 0);
+    assert.deepEqual((await f.deps.queue.next())?.ref, request.ref);
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test("empty intake returns no-work without touching the Feed", async () => {
+  const f = await setup();
+  try {
+    assert.deepEqual(await runOneFeedItem(null, f.deps, {}), {
+      status: "no-work",
+    });
+    assert.deepEqual(f.calls, []);
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test("a source status revision change does not strand an interrupted work attempt", async () => {
+  const f = await setup();
+  try {
+    let changed = false;
+    const updated: Request = {
+      ...request,
+      status: "inProgress",
+      revision: "two",
+    };
+    f.deps.feed.get = async () => (changed ? updated : request);
+    f.deps.feed.update = async () => {
+      changed = true;
+      return updated;
+    };
+    f.interrupt(true);
+    await assert.rejects(
+      runOneFeedItem(request.ref, f.deps, {}),
+      /interrupted/,
+    );
+    f.interrupt(false);
+    assert.equal(
+      (
+        await runOneFeedItem(
+          request.ref,
+          { ...f.deps, queue: new FeedQueue(f.root) },
+          {},
+        )
+      ).status,
+      "ready-to-publish",
+    );
+    assert.equal(await f.deps.queue.next(), null);
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test("a corrupted run record cannot redirect Git to another worktree", async () => {
+  const f = await setup();
+  try {
+    f.interrupt(true);
+    await assert.rejects(
+      runOneFeedItem(request.ref, f.deps, {}),
+      /interrupted/,
+    );
+    const dir = join(f.root, ".patchmill/state/feed/runs");
+    const path = join(dir, (await readdir(dir))[0]!);
+    const row = JSON.parse(await readFile(path, "utf8"));
+    await writeFile(
+      path,
+      JSON.stringify({ ...row, worktree: "/tmp/another-worktree" }),
+    );
+    f.interrupt(false);
+    await assert.rejects(
+      runOneFeedItem(request.ref, f.deps, {}),
+      /invalid.*run|worktree/i,
+    );
+    assert.equal(f.worktrees.length, 1);
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
