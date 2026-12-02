@@ -1,6 +1,7 @@
 # Feed mode for Patchmill
 
-Status: draft for operator review. This is a design, not a working config.
+Status: approved for implementation planning on 2026-12-02. Not yet a working
+config.
 
 ## Intent
 
@@ -101,7 +102,11 @@ resume. Writes to the original item normally return to its source Feed. A dstask
 Feed need not create PRs: its run can create a PR item in a configured GitHub
 Feed and link both references. A missing capability or route fails explicitly,
 without silently falling back to Host. Feed mode holds proposals by default
-until the operator releases them; Host mode keeps its existing behavior.
+until the operator releases them; Host mode keeps its existing behavior. Current
+agent skills can publish PRs directly with `gh` or `tea`; in Feed mode they hand
+the proposed branch and body to the kernel instead. Only the kernel may publish
+through a selected Feed, so hold and destination overrides cannot be bypassed.
+Host-mode skill instructions remain unchanged.
 
 ```mermaid
 flowchart LR
