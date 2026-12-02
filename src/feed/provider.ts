@@ -10,6 +10,7 @@ export type FeedIssue = Omit<Issue, "comments"> & {
 };
 /** Provider-private transport. The legacy Host contract is unchanged. */
 export type FeedHost = Host & {
+  feedRepositoryUrl(): Promise<string>;
   feedIssue(n: number): Promise<FeedIssue>;
   feedPulls(): Promise<PullRequest[]>;
   feedPull(n: number): Promise<PullRequest>;
@@ -18,9 +19,11 @@ export type ProviderInput = {
   repoRoot: string;
   /** Issue repository, in owner/name form. */
   repository: string;
+  /** Provider origin and optional mount path, e.g. https://forge.test/git. */
+  instance: string;
   config: PatchmillConfig;
   /** Internal test transport; never part of the external plugin contract. */
-  host?: Host;
+  host?: FeedHost;
 };
 
 function number(id: string): number {
@@ -41,7 +44,18 @@ export function providerFeed(
 ): Feed {
   if (!/^[^/\s]+\/[^/\s]+$/.test(input.repository))
     throw new Error("Invalid issue repository");
-  const source = `${provider}:${input.repository.toLowerCase()}`;
+  const base = new URL(input.instance);
+  if (
+    !/^https?:$/.test(base.protocol) ||
+    base.search ||
+    base.hash ||
+    base.username ||
+    base.password
+  )
+    throw new Error("Invalid provider instance URL");
+  const instance = `${base.origin.toLowerCase()}${base.pathname.replace(/\/$/, "")}`;
+  const repositoryUrl = `${instance}/${input.repository}`;
+  const source = `${provider}:${repositoryUrl.toLowerCase()}`;
   const workflow = createWorkflowState({
     config: input.config,
     host,
@@ -53,13 +67,16 @@ export function providerFeed(
     const repo = await host.repository();
     if (
       `${repo.owner}/${repo.repo}`.toLowerCase() !==
-      input.repository.toLowerCase()
+        input.repository.toLowerCase() ||
+      (await host.feedRepositoryUrl()).toLowerCase().replace(/\/$/, "") !==
+        repositoryUrl.toLowerCase()
     )
-      throw new Error(`Feed ${source}: wrong issue repository`);
+      throw new Error(
+        `Feed ${source}: wrong issue repository or provider instance`,
+      );
   }
-  async function owned(pr: PullRequest): Promise<number | undefined> {
+  function associatedIssue(pr: PullRequest, push: string): number | undefined {
     const n = branchIssue(pr.headBranch);
-    const push = await host.pushRepository();
     if (
       !n ||
       !pr.headRepository ||
@@ -68,27 +85,36 @@ export function providerFeed(
       return undefined;
     let path: string;
     try {
-      path = new URL(pr.url).pathname;
+      const url = new URL(pr.url);
+      if (url.origin.toLowerCase() !== base.origin.toLowerCase())
+        return undefined;
+      path = url.pathname;
     } catch {
       return undefined;
     }
     if (
-      path.toLowerCase() !==
-        `/${input.repository.toLowerCase()}/pull/${pr.number}` &&
-      path.toLowerCase() !==
-        `/${input.repository.toLowerCase()}/pulls/${pr.number}`
+      !["pull", "pulls"].some(
+        (part) =>
+          path.toLowerCase() ===
+          `${new URL(repositoryUrl).pathname.toLowerCase()}/${part}/${pr.number}`,
+      )
     )
       return undefined;
-    try {
-      await host.feedIssue(n);
-    } catch {
-      return undefined;
-    }
+    return n;
+  }
+  async function owned(pr: PullRequest): Promise<number | undefined> {
+    const n = associatedIssue(pr, await host.pushRepository());
+    if (n !== undefined) await host.feedIssue(n);
     return n;
   }
   function mapProposal(pr: PullRequest, n: number): Proposal {
     return {
-      ...pr,
+      url: pr.url,
+      state: pr.state,
+      draft: pr.draft,
+      body: pr.body,
+      headBranch: pr.headBranch,
+      baseBranch: pr.baseBranch,
       id: String(pr.number),
       source,
       workItemId: String(n),
@@ -149,8 +175,27 @@ export function providerFeed(
       await checkRepository();
       await workflow.sync();
       const issues = await workflow.openIssues();
-      return Promise.all(
-        issues.map(async (entry) => mapItem(await item(entry.number))),
+      const push = await host.pushRepository();
+      const grouped = new Map<number, Proposal[]>();
+      for (const pr of await host.feedPulls()) {
+        const n = associatedIssue(pr, push);
+        if (n !== undefined && issues.some((issue) => issue.number === n))
+          grouped.set(n, [...(grouped.get(n) ?? []), mapProposal(pr, n)]);
+      }
+      return issues.map(
+        (issue): WorkItem => ({
+          id: String(issue.number),
+          source,
+          title: issue.title,
+          body: issue.body,
+          url: issue.url,
+          author: issue.author,
+          createdAt: issue.createdAt,
+          state: issue.state,
+          status: issue.status,
+          replies: [],
+          proposals: grouped.get(issue.number) ?? [],
+        }),
       );
     },
     async getWorkItem(id) {
@@ -179,7 +224,7 @@ export function providerFeed(
         return await workflow.setStatus(number(id), withoutQuestion);
       } catch (error) {
         throw new Error(
-          `Status not recorded after question ${url}: ${String(error)}`,
+          `Status update failed after question ${url}: ${String(error)}`,
           { cause: error },
         );
       }

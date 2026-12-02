@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_CONFIG } from "../config/config.ts";
-import type { Host, PullRequest } from "../host/types.ts";
-import { createForgejoFeed } from "./forgejo.ts";
+import type { PullRequest } from "../host/types.ts";
+import type { FeedHost } from "./provider.ts";
+import { createForgejoFeedWithHost } from "./forgejo.ts";
+import { ForgejoHost } from "../host/forgejo-tea.ts";
 
 const issue = {
   number: 7,
@@ -17,7 +19,7 @@ const issue = {
 };
 const pr: PullRequest = {
   number: 9,
-  url: "https://forge.test/o/issues/pulls/9",
+  url: "https://forge.test/git/o/issues/pulls/9",
   state: "closed",
   draft: false,
   body: "old",
@@ -25,6 +27,61 @@ const pr: PullRequest = {
   headBranch: "agent/issue-7-old",
   baseBranch: "main",
 };
+test("Forgejo Feed transport follows short pages when server caps results below requested limit", async () => {
+  const seen: string[] = [];
+  const host = new ForgejoHost({
+    repoRoot: ".",
+    login: "",
+    runner: async (command, args) => {
+      if (command === "git")
+        return { code: 0, stdout: "git@forge.test:o/issues.git\n", stderr: "" };
+      const endpoint = args[1] ?? "";
+      seen.push(endpoint);
+      const page = Number(endpoint.match(/page=(\d+)/)?.[1] ?? 1);
+      const raw = endpoint.includes("/comments")
+        ? page === 1
+          ? [
+              {
+                id: 1,
+                html_url: "https://forge.test/c/1",
+                issue_url: issue.url,
+                user: { login: "sam" },
+                body: "first",
+                created_at: "2026-01-01",
+              },
+            ]
+          : page === 2
+            ? [
+                {
+                  id: 2,
+                  html_url: "https://forge.test/c/2",
+                  issue_url: issue.url,
+                  user: { login: "sam" },
+                  body: "later",
+                  created_at: "2026-01-02",
+                },
+              ]
+            : []
+        : endpoint.includes("/pulls")
+          ? []
+          : {
+              ...issue,
+              html_url: issue.url,
+              user: { login: "sam" },
+              created_at: issue.createdAt,
+              pull_request: undefined,
+            };
+      return { code: 0, stdout: JSON.stringify(raw), stderr: "" };
+    },
+  });
+  const detail = await host.feedIssue(7);
+  assert.deepEqual(
+    detail.comments.map((x) => x.id),
+    ["1", "2"],
+  );
+  assert.ok(seen.some((endpoint) => endpoint.includes("page=3")));
+});
+
 test("Forgejo Feed matches the GitHub contract and rejects foreign heads and unknown items", async () => {
   const changes: string[] = [];
   const host = {
@@ -33,6 +90,7 @@ test("Forgejo Feed matches the GitHub contract and rejects foreign heads and unk
       repo: "issues",
       defaultBranch: "main",
     }),
+    feedRepositoryUrl: async () => "https://forge.test/git/o/issues",
     pushRepository: async () => "o/code",
     listOpenIssues: async () => [issue],
     feedIssue: async (n: number) => {
@@ -72,14 +130,15 @@ test("Forgejo Feed matches the GitHub contract and rejects foreign heads and unk
     updatePullRequestBody: async (_: number, body: string) => {
       changes.push(`body:${body}`);
     },
-  } as unknown as Host;
-  const feed = createForgejoFeed({
+  } as unknown as FeedHost;
+  const feed = createForgejoFeedWithHost({
     config: DEFAULT_CONFIG,
     repoRoot: ".",
     repository: "o/issues",
+    instance: "https://forge.test/git",
     host,
   });
-  assert.equal(feed.source, "forgejo:o/issues");
+  assert.equal(feed.source, "forgejo:https://forge.test/git/o/issues");
   assert.deepEqual(
     (await feed.listWorkItems()).map((x) => x.id),
     ["7"],

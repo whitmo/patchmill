@@ -208,12 +208,31 @@ export class ForgejoHost implements Host, RepositorySetupHost {
       };
     });
   }
+  /** A short page can still have successors when the server caps page size. */
+  private async feedPages<T>(endpoint: string): Promise<T[]> {
+    const entries: T[] = [];
+    for (let page = 1; ; page++) {
+      const batch = await this.api<T[]>(
+        `${endpoint}${endpoint.includes("?") ? "&" : "?"}page=${page}&limit=50`,
+      );
+      if (!Array.isArray(batch))
+        throw new Error("tea returned a non-array Feed page");
+      if (!batch.length) return entries;
+      entries.push(...batch);
+    }
+  }
+  async feedRepositoryUrl(): Promise<string> {
+    const raw = await this.api<{ html_url?: unknown }>("/repos/{owner}/{repo}");
+    if (typeof raw.html_url !== "string")
+      throw new Error("tea repository URL missing");
+    return raw.html_url;
+  }
   /** Feed-only issue detail with stable, paged reply IDs. */
   async feedIssue(n: number) {
     const raw = await this.api<RawIssue>(`/repos/{owner}/{repo}/issues/${n}`);
     if (raw.pull_request) throw new Error(`Issue #${n} is a pull request`);
     if (raw.number !== n) throw new Error(`Issue #${n} has wrong id`);
-    const comments = await this.pages<RawComment & { id: number }>(
+    const comments = await this.feedPages<RawComment & { id: number }>(
       `/repos/{owner}/{repo}/issues/${n}/comments`,
     );
     return {
@@ -229,7 +248,7 @@ export class ForgejoHost implements Host, RepositorySetupHost {
   }
   async feedPulls(): Promise<PullRequest[]> {
     return (
-      await this.pages<RawPull>("/repos/{owner}/{repo}/pulls?state=all")
+      await this.feedPages<RawPull>("/repos/{owner}/{repo}/pulls?state=all")
     ).map(mapPull);
   }
   async feedPull(n: number): Promise<PullRequest> {

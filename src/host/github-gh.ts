@@ -97,6 +97,26 @@ const mapPullRequest = (raw: RawPullRequest): PullRequest => ({
   headBranch: raw.headRefName,
   baseBranch: raw.baseRefName,
 });
+type ApiPull = {
+  number: number;
+  html_url: string;
+  state: string;
+  merged_at: string | null;
+  draft: boolean;
+  body: string | null;
+  head: { ref: string; repo: { full_name: string } | null };
+  base: { ref: string };
+};
+const mapApiPull = (pr: ApiPull): PullRequest => ({
+  number: pr.number,
+  url: pr.html_url,
+  state: pr.merged_at ? "merged" : pr.state === "open" ? "open" : "closed",
+  draft: pr.draft,
+  body: pr.body ?? "",
+  headRepository: pr.head.repo?.full_name ?? null,
+  headBranch: pr.head.ref,
+  baseBranch: pr.base.ref,
+});
 const mapRepository = (raw: RawRepository): Repository => {
   const slash = raw.nameWithOwner.indexOf("/");
   return {
@@ -213,6 +233,14 @@ export class GitHubHost implements Host, RepositorySetupHost {
     });
   }
 
+  async feedRepositoryUrl(): Promise<string> {
+    const raw = parseJson(
+      (await this.ghOk(["repo", "view", "--json", "url"])).stdout,
+      "gh repo URL",
+    ) as { url?: unknown };
+    if (typeof raw.url !== "string") throw new Error("gh repo URL missing");
+    return raw.url;
+  }
   /** Feed-only REST detail; rejects PRs and pages stable comment identities. */
   async feedIssue(n: number) {
     const raw = parseJson(
@@ -270,57 +298,17 @@ export class GitHubHost implements Host, RepositorySetupHost {
         ])
       ).stdout,
       "gh api pulls",
-    ) as {
-      number: number;
-      html_url: string;
-      state: string;
-      merged_at: string | null;
-      draft: boolean;
-      body: string | null;
-      head: { ref: string; repo: { full_name: string } | null };
-      base: { ref: string };
-    }[][];
+    ) as ApiPull[][];
     if (!Array.isArray(pages) || !pages.every(Array.isArray))
       throw new Error("Invalid pull pages");
-    return pages.flat().map((pr) => ({
-      number: pr.number,
-      url: pr.html_url,
-      state: pr.merged_at ? "merged" : pr.state === "open" ? "open" : "closed",
-      draft: pr.draft,
-      body: pr.body ?? "",
-      headRepository: pr.head.repo?.full_name ?? null,
-      headBranch: pr.head.ref,
-      baseBranch: pr.base.ref,
-    }));
+    return pages.flat().map(mapApiPull);
   }
   async feedPull(n: number): Promise<PullRequest> {
     const raw = parseJson(
       (await this.ghOk(["api", `repos/{owner}/{repo}/pulls/${n}`])).stdout,
       "gh api pull",
-    ) as {
-      number: number;
-      html_url: string;
-      state: string;
-      merged_at: string | null;
-      draft: boolean;
-      body: string | null;
-      head: { ref: string; repo: { full_name: string } | null };
-      base: { ref: string };
-    };
-    return {
-      number: raw.number,
-      url: raw.html_url,
-      state: raw.merged_at
-        ? "merged"
-        : raw.state === "open"
-          ? "open"
-          : "closed",
-      draft: raw.draft,
-      body: raw.body ?? "",
-      headRepository: raw.head.repo?.full_name ?? null,
-      headBranch: raw.head.ref,
-      baseBranch: raw.base.ref,
-    };
+    ) as ApiPull;
+    return mapApiPull(raw);
   }
   async viewIssue(n: number): Promise<Issue> {
     const result = await this.ghOk([
