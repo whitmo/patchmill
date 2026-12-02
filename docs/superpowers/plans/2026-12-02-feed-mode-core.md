@@ -60,7 +60,7 @@ entity, provenance, routing and compatibility decisions.
 
 ## Tasks
 
-### 1. Canonical Feed entities
+### Task 1: Canonical Feed entities
 
 **Files:** Modify `src/feed/types.ts`, `src/feed/index.ts`,
 `src/feed/types.test.ts`, `tsconfig.feed-types.json`.
@@ -89,7 +89,7 @@ identity parts.
       `node --test src/feed/types.test.ts src/feed/github.test.ts src/feed/forgejo.test.ts && npm run check:types`.
 - [ ] Commit: `feat(feed): define canonical FeedItems and stable references`.
 
-### 2. Feed composition and loading
+### Task 2: Feed composition and loading
 
 **Files:** Create `src/feed/bundle.ts`, `src/feed/bundle.test.ts`; modify
 `src/feed/factory.ts`, `src/feed/factory.test.ts`.
@@ -108,7 +108,7 @@ destination when more than one member supports it; nested bundles work.
 - [ ] Verify: `node --test src/feed/bundle.test.ts src/feed/factory.test.ts`.
 - [ ] Commit: `feat(feed): compose Feeds without changing their interface`.
 
-### 3. Optional config and mode selection
+### Task 3: Optional config and mode selection
 
 **Files:** Modify `src/config/config.ts`, `src/config/config.test.ts`; create
 `src/kernel/work-mode.ts`, `src/kernel/work-mode.test.ts`.
@@ -131,7 +131,7 @@ override named routes and publication policy.
       `node --test src/config/config.test.ts src/kernel/work-mode.test.ts && npm run check:types`.
 - [ ] Commit: `feat(config): opt into Feed mode without migrating Host config`.
 
-### 4. Hosted Feed parity
+### Task 4: Hosted Feed parity
 
 **Files:** Modify `src/feed/{provider,github,forgejo,factory}.ts`,
 `src/feed/{github,forgejo}.test.ts`.
@@ -154,7 +154,7 @@ Feed.
 - [ ] Commit:
       `feat(feed): expose hosted issues comments and proposals as FeedItems`.
 
-### 5. Queue, provenance and safe identity
+### Task 5: Queue, provenance and safe identity
 
 **Files:** Create `src/kernel/feed/queue.ts`, `src/kernel/feed/queue.test.ts`,
 `src/kernel/feed/provenance.ts`, `src/kernel/feed/provenance.test.ts`; use
@@ -180,7 +180,7 @@ hash for filesystem names.
       `node --test src/kernel/feed/queue.test.ts src/kernel/feed/provenance.test.ts`.
 - [ ] Commit: `feat(feed): persist intake and reconcile self-created items`.
 
-### 6. Feed triage and native run state
+### Task 6: Feed triage and native run state
 
 **Files:** Create `src/kernel/feed/triage.ts`, `src/kernel/feed/triage.test.ts`,
 `src/kernel/feed/run.ts`, `src/kernel/feed/run.test.ts`; modify shared Git/Pi
@@ -203,7 +203,7 @@ paths use safe ref hashes; no fake numeric issue or Host dependency.
       `node --test src/kernel/feed/triage.test.ts src/kernel/feed/run.test.ts src/kernel/run-once.test.ts`.
 - [ ] Commit: `feat(kernel): run native FeedItems behind an opt-in path`.
 
-### 7. Controlled proposal publication
+### Task 7: Controlled proposal publication
 
 **Files:** Create `src/kernel/feed/publication.ts`,
 `src/kernel/feed/publication.test.ts`; modify `src/kernel/feed/run.ts`,
@@ -231,7 +231,7 @@ resume. Host skill instructions and PR behavior stay intact.
       plus the relevant skill coverage check.
 - [ ] Commit: `feat(feed): hold and route proposals through the kernel`.
 
-### 8. CLI and supervised web paths
+### Task 8: CLI and supervised web paths
 
 **Files:** Modify `src/cli/commands/{run,run-once,triage,serve,status}/main.ts`,
 `src/cli/commands/serve/{source,session-launcher}.ts`,
@@ -255,7 +255,7 @@ Host routes valid. Feed-only unsupported commands fail with a clear message.
 - [ ] Verify: focused CLI/web test files, then `npm run check:types`.
 - [ ] Commit: `feat(cli): select Feed path while preserving legacy Host runs`.
 
-### 9. Integration and operator guidance
+### Task 9: Integration and operator guidance
 
 **Files:** Modify `docs/devops/patchmill.md`, `README.md` only where mode
 guidance currently lives; add `src/kernel/feed/mode.integration.test.ts`.

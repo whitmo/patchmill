@@ -48,7 +48,7 @@ sample client of the same contract.
 
 ## Tasks
 
-### 1. Plugin packaging and task intake
+### Task 1: Plugin packaging and task intake
 
 **Files:** Create
 `packages/patchmill-feed-dstask/{package.json,tsconfig.json,src/index.ts,src/dstask.ts,test/dstask.test.ts}`;
@@ -71,7 +71,7 @@ branch on write.
       and plugin type build.
 - [ ] Commit: `feat(dstask): load tasks as Request FeedItems`.
 
-### 2. Structured note-entry Comments
+### Task 2: Structured note-entry Comments
 
 **Files:** Create `packages/patchmill-feed-dstask/src/notes.ts`,
 `packages/patchmill-feed-dstask/test/notes.test.ts`; modify `src/dstask.ts`,
@@ -95,7 +95,7 @@ Proposal creation rejects.
       `node --test packages/patchmill-feed-dstask/test/notes.test.ts packages/patchmill-feed-dstask/test/dstask.test.ts`.
 - [ ] Commit: `feat(dstask): map marked note entries to Comments`.
 
-### 3. Status, routing and operator guidance
+### Task 3: Status, routing and operator guidance
 
 **Files:** Modify `packages/patchmill-feed-dstask/src/dstask.ts`,
 `test/dstask.test.ts`, `docs/devops/patchmill.md`; add
