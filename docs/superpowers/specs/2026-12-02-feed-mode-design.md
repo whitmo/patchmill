@@ -172,11 +172,13 @@ documents the switch, capabilities and deferred operations.
    index. Each task maps to a Request. Existing free-form `notes` text remains
    Request content; convention-delimited entries with their own stable UUIDs are
    logical Comment records, although physically stored in the task notes field.
-   Append without overwriting concurrent edits. Map workflow status to native
-   dstask state where possible, and use explicit metadata where not. Configure
-   the dstask Git repository and branch per project. For this project the
-   intended branch is `whitmo/pm-task`; `~/.dstask` currently has branch `main`
-   and no remote. Do not rename, push or run live dstask work until the
+   Require one writer per branch and detect stale revisions before writing; do
+   not claim cross-machine atomicity. Map workflow status to native dstask state
+   where possible, and use explicit metadata where not. Configure the dstask Git
+   repository, branch and stable source identity per project. Source identity
+   must not depend on a machine-specific path. For this project the intended
+   branch is `whitmo/pm-task`; `~/.dstask` currently has branch `main` and no
+   remote. Do not rename, push or run live dstask work until the
    `<migration-workspace>` remote is specified and checked. Tests use a
    temporary dstask Git repository. PR output routes to a GitHub Feed.
 

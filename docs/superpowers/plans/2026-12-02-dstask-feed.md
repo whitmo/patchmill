@@ -41,9 +41,10 @@ sample client of the same contract.
 - Task UUID -> Request ID. Each marked note entry carries its own UUID ->
   Comment ID. Unknown free-form notes stay in the parent Request body. Dstask
   has no native Proposal; route to a configured GitHub Feed.
-- A write rereads and checks task revision before modifying its notes field;
-  conflict means explicit retry, never overwriting human edits. Return the
-  created/updated FeedItem.
+- One operator writes to the branch at a time. A write rereads and checks task
+  revision before modifying its notes field; a detected stale read rejects
+  instead of overwriting human edits. This is not a cross-machine transaction.
+  Return the created/updated FeedItem.
 
 ## Tasks
 
@@ -54,10 +55,11 @@ sample client of the same contract.
 modify `src/feed/factory.test.ts` if plugin loading needs a regression test.
 
 **Interfaces:**
-`createFeed(options:{repoPath:string;branch:string;runner?:CommandRunner}):Promise<Feed>`
+`createFeed(options:{repoPath:string;branch:string;sourceId:string;runner?:CommandRunner}):Promise<Feed>`
 exposed as a loadable plugin. `list(cursor?)`, `get(ref)` map task UUID to
-Request with native status and raw unstructured notes; source identity includes
-canonical repository path and branch. Refuse wrong branch on write.
+Request with native status and raw unstructured notes; source identity is the
+configured `sourceId`, not a machine-specific repository path. Refuse wrong
+branch on write.
 
 - [ ] Red: fixture task UUID stays stable if numeric ID changes; two tasks list
       as Requests; missing UUID and wrong-branch write reject; plugin loads

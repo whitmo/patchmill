@@ -239,11 +239,12 @@ resume. Host skill instructions and PR behavior stay intact.
 tests; add `src/cli/commands/run-once/feed-options.test.ts`.
 
 **Interfaces:** All listed commands call `workMode(config)` before provider
-creation. Host branches remain existing code. Feed run accepts
-`--item <feedKey>` and `--proposal-feed <name>`; CLI release command takes
-`--item <feedKey>`. Web Feed routes take URL-encoded Feed keys on separate
-endpoints, leaving numeric Host routes valid. Feed-only unsupported commands
-fail with a clear message.
+creation. Host branches remain existing code. Feed `run-once` accepts
+`--item <feedKey>`, `--proposal-feed <name>` and `--publish-proposal hold|auto`;
+continuous `run` selects from the queue and accepts the same route/publish
+defaults. The mode-aware CLI `release` command takes `--item <feedKey>`. Web
+Feed routes take URL-encoded Feed keys on separate endpoints, leaving numeric
+Host routes valid. Feed-only unsupported commands fail with a clear message.
 
 - [ ] Red: old config still runs existing Host CLI/web path; Feed mode selects
       no Host factory; CLI and web accept opaque IDs; unknown key/route fails
