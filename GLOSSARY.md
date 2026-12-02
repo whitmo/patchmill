@@ -5,12 +5,16 @@ safety, policy, and human-control boundaries.
 
 ## Language
 
-**Feed**: A source-scoped container of WorkItems. It supplies access to their conversations, status, and Proposals. _Avoid_: Host, Web issue feed
+**Feed**: A source-scoped container of WorkItems. It supplies access to their
+conversations, status, and Proposals. _Avoid_: Host, Web issue feed
 
-**WorkItem**: A unit of work in a Feed that owns its replies, status, and Proposals. Its native ID is a source-scoped opaque string. _Avoid_: Issue (for source-independent work)
+**WorkItem**: A unit of work in a Feed that owns its replies, status, and
+Proposals. Its native ID is a source-scoped opaque string. _Avoid_: Issue (for
+source-independent work)
 
-**Proposal**: A proposed change associated with a WorkItem, such as a pull request. Its native ID is a source-scoped opaque string. _Avoid_: Pull request (for source-independent work)
-
+**Proposal**: A proposed change associated with a WorkItem, such as a pull
+request. Its native ID is a source-scoped opaque string. _Avoid_: Pull request
+(for source-independent work)
 
 **Spec gate**: A required pause until a human merges the specification pull
 request, or approves it without a PR in an Interactive Issue run, which puts the
