@@ -1,5 +1,9 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { loadConfig } from "../../../config/config.ts";
+import { workMode } from "../../../config/work.ts";
+import { createFeedRuntime } from "../run-once/feed.ts";
+import { runOneFeedItem } from "../../../kernel/feed/run.ts";
+import { runFeedContinuous } from "./feed.ts";
 import { errorMessage } from "../../../kernel/errors.ts";
 import { runOneIssue } from "../../../kernel/run-once.ts";
 import {
@@ -15,7 +19,7 @@ import { DEFAULT_OUTPUT, type CliOutput } from "../../output.ts";
 import { createRunOnceDeps } from "../run-once/deps.ts";
 import { createTriageProgressReporter } from "../triage/progress-output.ts";
 
-const HELP = `Usage: patchmill run
+const HELP = `Usage: patchmill run [--proposal-feed NAME] [--publish-proposal hold|auto]
 Triage and run issues one at a time until stopped.
 Send SIGINT or SIGTERM once to stop after the active run pauses; send it
 again to force an exit. Exit codes: 0 clean stop, 1 error, 2 another runner
@@ -30,6 +34,8 @@ type Options = {
   repoRoot?: string;
   now?: () => Date;
   runOneIssue?: typeof runOneIssue;
+  createFeedRuntime?: typeof createFeedRuntime;
+  runOneFeedItem?: typeof runOneFeedItem;
   runTriage?: typeof runTriage;
   runRunnerShell?: typeof runRunnerShell;
   acquireLifetimeLock?: typeof acquireLifetimeLock;
@@ -55,9 +61,25 @@ export async function main(
     output.stdout(HELP);
     return 0;
   }
-  if (args.length) {
-    output.stderr(`Unknown argument: ${args[0]}. Use --help for options.`);
-    return 1;
+  const feedChoices: { proposalFeed?: string; publish?: "hold" | "auto" } = {};
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (
+      arg === "--proposal-feed" &&
+      !feedChoices.proposalFeed &&
+      args[i + 1]?.trim()
+    )
+      feedChoices.proposalFeed = args[++i]!;
+    else if (
+      arg === "--publish-proposal" &&
+      !feedChoices.publish &&
+      ["hold", "auto"].includes(args[i + 1] ?? "")
+    )
+      feedChoices.publish = args[++i] as "hold" | "auto";
+    else {
+      output.stderr(`Unknown argument: ${arg}. Use --help for options.`);
+      return 1;
+    }
   }
   const controller = new AbortController();
   let signals = 0;
@@ -76,6 +98,27 @@ export async function main(
   try {
     const repoRoot = options.repoRoot ?? process.cwd();
     const config = await loadConfig(repoRoot);
+    if (workMode(config) === "feed")
+      return await runFeedContinuous(
+        config,
+        repoRoot,
+        options.runner ?? runCommand,
+        output,
+        feedChoices,
+        controller.signal,
+        onSignal,
+        {
+          createFeedRuntime: options.createFeedRuntime ?? createFeedRuntime,
+          runOneFeedItem: options.runOneFeedItem ?? runOneFeedItem,
+          acquireLifetimeLock:
+            options.acquireLifetimeLock ?? acquireLifetimeLock,
+          runRunnerShell: options.runRunnerShell ?? runRunnerShell,
+        },
+      );
+    if (args.length)
+      throw new Error(
+        "--proposal-feed and --publish-proposal require Feed mode (work.mode=feed).",
+      );
     const mode = (options.stateTrackingMode ?? stateTrackingMode)(config);
     if (!mode.run.allowed) {
       output.stderr(mode.run.reason);

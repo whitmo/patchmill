@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { PatchmillConfig } from "../../config/config.ts";
 import { feedItems } from "../../feed/paging.ts";
+import { feedSource } from "../../feed/bundle.ts";
 import {
   feedKey,
   type Feed,
@@ -10,6 +11,7 @@ import {
 } from "../../feed/types.ts";
 import type { KernelGit } from "../git.ts";
 import { launchPhase } from "../interactive-loop.ts";
+import { acquireLock } from "../lock.ts";
 import { renderFeedRunEnvelope } from "../envelope.ts";
 import type { PhaseLauncher } from "../launch.ts";
 import { resolvePhaseSkill } from "../phase-skill.ts";
@@ -72,7 +74,22 @@ export async function runOneFeedItem(
   options: { dryRun?: boolean; signal?: AbortSignal; route?: ProposalRoute },
 ): Promise<FeedRunOutcome> {
   if (!ref) return { status: "no-work" };
-  if (feedKey(ref) !== feedKey({ ...ref, source: deps.feed.source }))
+  if (options.dryRun) return runLockedFeedItem(ref, deps, options);
+  const path = new FeedStore(deps.repoRoot).path("runs", ref);
+  const lock = await acquireLock(`${path}.run.lock`);
+  try {
+    return await runLockedFeedItem(ref, deps, options);
+  } finally {
+    await lock.release();
+  }
+}
+async function runLockedFeedItem(
+  ref: FeedRef,
+  deps: FeedRunDeps,
+  options: { dryRun?: boolean; signal?: AbortSignal; route?: ProposalRoute },
+): Promise<FeedRunOutcome> {
+  const originFeed = feedSource(deps.feed, ref.source);
+  if (!originFeed)
     throw new Error("Feed run reference belongs to another source");
   let item = await deps.feed.get(ref);
   if (feedKey(item.ref) !== feedKey(ref))
@@ -86,10 +103,14 @@ export async function runOneFeedItem(
   const runDir = resolve(deps.repoRoot, deps.config.paths.runsDir, name);
   if (options.route && !deps.publication)
     throw new Error("Feed publication route requires a publisher");
-  if (options.route && deps.publication)
+  if (options.route && deps.publication && !options.dryRun)
     await deps.publication.selectRoute(ref, { ...options.route, worktree });
-  const publicationRoute = await deps.publication?.route(ref);
-  let record = await store.withLock(() => store.read<RunRecord>(path));
+  const publicationRoute = options.dryRun
+    ? undefined
+    : await deps.publication?.route(ref);
+  let record = options.dryRun
+    ? await store.read<RunRecord>(path)
+    : await store.withLock(() => store.read<RunRecord>(path));
   if (
     record &&
     (!record.item?.origin ||
@@ -126,7 +147,10 @@ export async function runOneFeedItem(
   if (!record.statusWritten) {
     if (item.kind !== "request")
       throw new Error("Feed run status record does not match Request");
-    if (item.status !== "inProgress") {
+    if (
+      item.status !== "inProgress" &&
+      originFeed.describe().write.includes("request")
+    ) {
       const updated = await deps.feed.update(ref, {
         expectedRevision: item.revision,
         status: "inProgress",

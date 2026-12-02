@@ -1,3 +1,4 @@
+import { bundleFeed } from "../../feed/bundle.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -310,6 +311,24 @@ test("kernel rejects a proposal branch that is not owned by the Feed run", async
       /branch/i,
     );
     assert.deepEqual(f.calls, []);
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test("a proposal cannot target a bundle whose created item belongs to a member source", async () => {
+  const f = await setup();
+  try {
+    const bundle = bundleFeed([f.target]);
+    const pub = new FeedPublication(
+      f.root,
+      [bundle],
+      {} as ConstructorParameters<typeof FeedPublication>[2],
+    );
+    await assert.rejects(
+      pub.selectRoute(origin.ref, { ...route, destination: bundle.source }),
+      /bundle|concrete Feed/i,
+    );
   } finally {
     await rm(f.root, { recursive: true, force: true });
   }

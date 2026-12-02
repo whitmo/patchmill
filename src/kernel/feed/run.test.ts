@@ -1,3 +1,4 @@
+import { bundleFeed } from "../../feed/bundle.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -360,6 +361,124 @@ test("direct agent PR on a held route fails rather than claiming a held candidat
       /unsolicited.*PR/i,
     );
     assert.deepEqual((await f.deps.queue.next())?.ref, request.ref);
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test("a bundled intake can run an item from a member source", async () => {
+  const f = await setup();
+  try {
+    f.deps.feed = bundleFeed([f.deps.feed]);
+    assert.equal(
+      (await runOneFeedItem(request.ref, f.deps, {})).status,
+      "ready-to-publish",
+    );
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test("Feed dry-run leaves no publication route or work attempt behind", async () => {
+  const f = await setup();
+  try {
+    const pub = publicationFor(f);
+    f.deps.publication = pub.publication;
+    assert.equal(
+      (
+        await runOneFeedItem(request.ref, f.deps, {
+          route: pub.route,
+          dryRun: true,
+        })
+      ).status,
+      "dry-run",
+    );
+    assert.equal(await pub.publication.route(request.ref), undefined);
+    assert.equal(f.worktrees.length, 0);
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test("two supervised attempts cannot launch the same Feed item concurrently", async () => {
+  const f = await setup();
+  let unblock = () => {};
+  try {
+    let started = () => {};
+    const entered = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const waiting = new Promise<void>((resolve) => {
+      unblock = resolve;
+    });
+    f.deps.launch = async () => {
+      started();
+      await waiting;
+      return done;
+    };
+    const first = runOneFeedItem(request.ref, f.deps, {});
+    await entered;
+    const second = assert.rejects(
+      runOneFeedItem(request.ref, f.deps, {}),
+      /lock held/i,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    unblock();
+    assert.equal((await first).status, "ready-to-publish");
+    await second;
+    assert.equal(f.worktrees.length, 1);
+  } finally {
+    unblock();
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test("a read-only specification Feed can run using local state without writing source status", async () => {
+  const f = await setup();
+  try {
+    const base = f.deps.feed;
+    f.deps.feed = {
+      ...base,
+      describe: () => ({ read: ["request"], write: [] }),
+      update: async () => {
+        throw Error("read-only Feed update attempted");
+      },
+    };
+    assert.equal(
+      (await runOneFeedItem(request.ref, f.deps, {})).status,
+      "ready-to-publish",
+    );
+    assert.equal(f.worktrees.length, 1);
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test("bundle write capability does not override a read-only member's status policy", async () => {
+  const f = await setup();
+  try {
+    const base = f.deps.feed;
+    const readOnly: Feed = {
+      ...base,
+      describe: () => ({ read: ["request"], write: [] }),
+      update: async () => {
+        throw Error("read-only member status update attempted");
+      },
+    };
+    const writable: Feed = {
+      ...base,
+      source: "local:other",
+      describe: () => ({ read: ["request"], write: ["request"] }),
+      list: async () => ({ items: [] }),
+      get: async () => {
+        throw Error("wrong source");
+      },
+    };
+    f.deps.feed = bundleFeed([readOnly, writable]);
+    assert.equal(
+      (await runOneFeedItem(request.ref, f.deps, {})).status,
+      "ready-to-publish",
+    );
   } finally {
     await rm(f.root, { recursive: true, force: true });
   }

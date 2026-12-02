@@ -2,6 +2,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Feed, FeedCreate, FeedItem, FeedRef } from "../../feed/types.ts";
 import { feedKey } from "../../feed/types.ts";
 import { feedItems } from "../../feed/paging.ts";
+import { isBundleFeed } from "../../feed/bundle.ts";
 import type { KernelGit } from "../git.ts";
 import { acquireLock } from "../lock.ts";
 import { intentIdFor, markerForIntent, Provenance } from "./provenance.ts";
@@ -55,6 +56,10 @@ export class FeedPublication {
     if (!feed || !feed.describe().write.includes("proposal"))
       throw new Error(
         `Unsupported Feed publication destination: ${route.destination}`,
+      );
+    if (isBundleFeed(feed))
+      throw new Error(
+        "Proposal destination must be a concrete Feed, not a bundle",
       );
     if (route.worktree) {
       const path = relative(

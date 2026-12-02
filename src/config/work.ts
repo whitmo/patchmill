@@ -89,3 +89,8 @@ export function parseWork(value: unknown): WorkConfig {
     throw new Error("Invalid work.publish.proposal");
   return { mode: "feed", feeds, intake, routes, publish: { proposal: policy } };
 }
+
+/** Missing work config is the supported legacy Host mode. */
+export function workMode(config: { work?: WorkConfig }): "host" | "feed" {
+  return config.work?.mode ?? "host";
+}

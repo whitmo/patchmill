@@ -1,4 +1,8 @@
 import { loadConfig } from "../../../config/config.ts";
+import { workMode } from "../../../config/work.ts";
+import { feedKey, parseFeedKey } from "../../../feed/types.ts";
+import { feedItems } from "../../../feed/paging.ts";
+import { createFeedRuntime } from "../run-once/feed.ts";
 import { stateDir, StateStore } from "../../../state/store.ts";
 import { createHost } from "../../../host/factory.ts";
 import { runCommand } from "../../../process/command.ts";
@@ -6,7 +10,7 @@ import { readBlockers, type BlockerHost } from "./blockers.ts";
 import { formatter, type StatusRow } from "./format.ts";
 import type { CliOutput } from "../../main.ts";
 
-const HELP = `Usage: patchmill status [--all | --issue N]
+const HELP = `Usage: patchmill status [--all | --issue N | --item FEED_KEY]
 Show local workflow state. Blockers of ready and in-progress issues are read live from the issue tracker. Closed issues are hidden unless --all is passed.`;
 
 type Options = {
@@ -15,6 +19,7 @@ type Options = {
   host?: BlockerHost;
   color?: boolean;
   timeZone?: string;
+  createFeedRuntime?: typeof createFeedRuntime;
 };
 
 export async function main(
@@ -30,12 +35,13 @@ export async function main(
     return 0;
   }
   const showAll = args.length === 1 && args[0] === "--all";
+  const showItem = args.length === 2 && args[0] === "--item" && !!args[1];
   const showIssue =
     args.length === 2 &&
     args[0] === "--issue" &&
     /^[1-9]\d*$/.test(args[1]!) &&
     Number.isSafeInteger(Number(args[1]));
-  if (args.length !== 0 && !showAll && !showIssue) {
+  if (args.length !== 0 && !showAll && !showIssue && !showItem) {
     output.stderr(
       "Use no arguments, --all, or --issue N with a positive integer issue number.",
     );
@@ -45,6 +51,38 @@ export async function main(
   try {
     const repoRoot = options.repoRoot ?? process.cwd();
     const config = await loadConfig(repoRoot);
+    if (workMode(config) === "feed") {
+      if (showIssue)
+        throw new Error("Feed status requires --item FEED_KEY, not --issue.");
+      const runtime = await (options.createFeedRuntime ?? createFeedRuntime)(
+        config,
+        repoRoot,
+        runCommand,
+      );
+      const queued = await runtime.queue.entries();
+      const decisions = new Map(
+        queued.map((entry) => [feedKey(entry.item.ref), entry.decision]),
+      );
+      const rows = showItem
+        ? [await runtime.feed.get(parseFeedKey(args[1]!))]
+        : showAll
+          ? await feedItems(runtime.feed)
+          : queued.map((entry) => entry.item);
+      for (const item of rows) {
+        const state =
+          item.kind === "request"
+            ? item.status
+            : item.kind === "proposal"
+              ? item.state
+              : "comment";
+        output.stdout(
+          `${feedKey(item.ref)}: ${state}${decisions.has(feedKey(item.ref)) ? ` (${decisions.get(feedKey(item.ref))})` : ""}`,
+        );
+      }
+      return 0;
+    }
+    if (showItem)
+      throw new Error("--item requires Feed mode (work.mode=feed).");
     if (config.workflow.stateTracking !== "local") {
       output.stderr(
         'patchmill status requires workflow.stateTracking "local".',

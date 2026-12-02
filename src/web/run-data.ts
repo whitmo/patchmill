@@ -5,8 +5,11 @@ import type {
   IssueUpdate,
 } from "./api-types.ts";
 import type { IssueFile } from "./issue-documents.ts";
+import type { FeedWebSource } from "./feed-routes.ts";
 
 export interface RunDataSource {
+  /** Present only for Feed mode; Host issue routes remain separate. */
+  feed?: FeedWebSource;
   snapshot(selection?: { issue: number }): Promise<RunDataSnapshot>;
   subscribe(
     selection: { issue: number; lastEventId: string | null },

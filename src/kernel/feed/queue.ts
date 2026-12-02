@@ -2,7 +2,11 @@ import { feedKey, type FeedItem, type FeedRef } from "../../feed/types.ts";
 import { Provenance } from "./provenance.ts";
 import { FeedStore } from "./storage.ts";
 
-type Entry = { item: FeedItem; decision: "pending" | "act" | "defer" };
+export type FeedQueueEntry = {
+  item: FeedItem;
+  decision: "pending" | "act" | "defer";
+};
+type Entry = FeedQueueEntry;
 function entryRecord(value: Entry | undefined): Entry | undefined {
   if (value === undefined) return undefined;
   if (
@@ -44,6 +48,11 @@ export class FeedQueue {
         } satisfies Entry);
       });
     }
+  }
+  async entries(): Promise<FeedQueueEntry[]> {
+    return this.store.withLock(async () =>
+      (await this.store.list<Entry>("queue")).map((row) => entryRecord(row)!),
+    );
   }
   async next(): Promise<FeedItem | null> {
     const rows = await this.store.withLock(async () =>

@@ -103,3 +103,19 @@ export function bundleFeed(members: readonly Feed[]): Feed {
   registry.set(bundle, sources);
   return bundle;
 }
+
+/** Recognize a direct or bundled source without broadening Feed.get's trust boundary. */
+export function feedSource(feed: Feed, source: string): Feed | undefined {
+  return (
+    registry.get(feed)?.get(source) ??
+    (feed.source === source ? feed : undefined)
+  );
+}
+export function feedAcceptsSource(feed: Feed, source: string): boolean {
+  return feedSource(feed, source) !== undefined;
+}
+
+/** Bundle output refs belong to members, never to the bundle itself. */
+export function isBundleFeed(feed: Feed): boolean {
+  return registry.has(feed);
+}

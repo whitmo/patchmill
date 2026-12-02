@@ -2,6 +2,10 @@ import { prepareInteractiveRun } from "../../../kernel/interactive-start.ts";
 import { formatRunResult } from "../../../kernel/console.ts";
 import { startConsole } from "../../../console/start.ts";
 import { loadConfig } from "../../../config/config.ts";
+import { workMode } from "../../../config/work.ts";
+import { parseFeedKey } from "../../../feed/types.ts";
+import { createFeedRuntime, runFeedOnce, type FeedCliOptions } from "./feed.ts";
+import { runOneFeedItem } from "../../../kernel/feed/run.ts";
 import { runOneIssue, type RunOnceOptions } from "../../../kernel/run-once.ts";
 import { runCommand, type CommandRunner } from "../../../process/command.ts";
 import { DEFAULT_OUTPUT, type CliOutput } from "../../output.ts";
@@ -9,7 +13,10 @@ import type { sweepMergedIssues } from "../../../kernel/merged-cleanup-sweep.ts"
 import { createRunOnceDeps } from "./deps.ts";
 
 const HELP = `Usage: patchmill run-once [--issue N] [--dry-run] [--plan-only] [--interactive]
-Advance one issue. Use --dry-run to show the next phase without claiming it.
+Advance one issue (Host) or Feed item (--item FEED_KEY in Feed mode).
+Feed mode: --act explicitly promotes --item to work; --proposal-feed NAME
+--publish-proposal hold|auto (hold by default).
+Use --dry-run to inspect without claiming it.
 Use --plan-only to stop after planning.
 Use --interactive to open the interactive chat.`;
 
@@ -18,19 +25,39 @@ type Options = {
   output?: CliOutput;
   repoRoot?: string;
   runOneIssue?: typeof runOneIssue;
+  runOneFeedItem?: typeof runOneFeedItem;
+  createFeedRuntime?: typeof createFeedRuntime;
   startConsole?: typeof startConsole;
   sweepMergedIssues?: typeof sweepMergedIssues;
   exit?: (code: number) => void;
 };
 
-function parseArgs(args: string[]): RunOnceOptions & { interactive?: boolean } {
-  const options: RunOnceOptions & { interactive?: boolean } = {};
+function parseArgs(args: string[]): RunOnceOptions & FeedCliOptions {
+  const options: RunOnceOptions & FeedCliOptions = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--interactive") options.interactive = true;
     else if (arg === "--dry-run") options.dryRun = true;
     else if (arg === "--plan-only") options.planOnly = true;
-    else if (arg === "--issue") {
+    else if (arg === "--act") {
+      if (options.act) throw new Error("Use --act only once.");
+      options.act = true;
+    } else if (arg === "--item") {
+      const value = args[++i];
+      if (options.item || !value)
+        throw new Error("Use --item with a Feed key.");
+      options.item = parseFeedKey(value);
+    } else if (arg === "--proposal-feed") {
+      const value = args[++i];
+      if (options.proposalFeed || !value?.trim())
+        throw new Error("Use --proposal-feed NAME.");
+      options.proposalFeed = value;
+    } else if (arg === "--publish-proposal") {
+      const value = args[++i];
+      if (options.publish || (value !== "hold" && value !== "auto"))
+        throw new Error("Use --publish-proposal hold|auto.");
+      options.publish = value;
+    } else if (arg === "--issue") {
       const value = args[++i];
       if (
         options.issue !== undefined ||
@@ -67,6 +94,28 @@ export async function main(
     const repoRoot = options.repoRoot ?? process.cwd();
     const config = await loadConfig(repoRoot);
     const runner = options.runner ?? runCommand;
+    if (workMode(config) === "feed")
+      return await runFeedOnce(
+        config,
+        repoRoot,
+        runner,
+        output,
+        runOptions,
+        controller.signal,
+        {
+          createRuntime: options.createFeedRuntime ?? createFeedRuntime,
+          run: options.runOneFeedItem ?? runOneFeedItem,
+        },
+      );
+    if (
+      runOptions.item ||
+      runOptions.proposalFeed ||
+      runOptions.publish ||
+      runOptions.act
+    )
+      throw new Error(
+        "--item, --act, --proposal-feed and --publish-proposal require Feed mode (work.mode=feed).",
+      );
     const deps = createRunOnceDeps({ config, repoRoot, runner, output });
     if (runOptions.interactive) {
       process.on("SIGINT", abort);

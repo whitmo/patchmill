@@ -86,3 +86,83 @@ test("real source uses configured host metadata and current base selection", asy
   assert.deepEqual(data.issues, []);
   assert.ok(runner.options.every((o) => o.cwd === repoRoot));
 });
+
+test("Feed serve source exposes opaque Feed endpoints without Host metadata", async (t) => {
+  const repoRoot = await fs.mkdtemp(join(tmpdir(), "patchmill-serve-feed-"));
+  t.after(() => fs.rm(repoRoot, { recursive: true, force: true }));
+  await fs.writeFile(
+    join(repoRoot, "patchmill.config.json"),
+    JSON.stringify({
+      work: {
+        mode: "feed",
+        intake: { plugin: "github", options: { repository: "o/code" } },
+        feeds: {
+          code: { plugin: "github", options: { repository: "o/code" } },
+        },
+        routes: { proposal: "code" },
+      },
+    }),
+  );
+  const item = {
+    kind: "request" as const,
+    ref: { source: "local:specs", kind: "request" as const, id: "opaque/7" },
+    title: "Feature",
+    body: "Code",
+    author: "human",
+    createdAt: "2026-01-01",
+    revision: "one",
+    state: "open" as const,
+    status: "ready" as const,
+  };
+  const feed = {
+    source: item.ref.source,
+    describe: () => ({
+      read: ["request" as const],
+      write: ["proposal" as const],
+    }),
+    list: async () => ({ items: [item] }),
+    get: async () => item,
+    create: async () => {
+      throw Error("not used");
+    },
+    update: async () => {
+      throw Error("not used");
+    },
+  };
+  const seen: string[] = [];
+  const { source, sessions } = await createServeSource({
+    sample: false,
+    repoRoot,
+    runner: async () => {
+      throw Error("Host or Git CLI called");
+    },
+    warn: assert.fail,
+    createFeedRuntime: async (config) =>
+      ({
+        config,
+        repoRoot,
+        work: config.work,
+        feed,
+        intake: feed,
+        destinations: new Map([["code", feed]]),
+        git: { remoteDefaultBranch: async () => "main" },
+        publication: {
+          releaseProposal: async () => {
+            seen.push("release");
+            return item;
+          },
+        },
+      }) as unknown as import("../run-once/feed.ts").FeedRuntime,
+    runOneFeedItem: async (ref) => {
+      assert.deepEqual(ref, item.ref);
+      seen.push("run");
+      return { status: "deferred", ref };
+    },
+  });
+  assert.equal(sessions, undefined);
+  assert.equal((await source.snapshot()).issues.length, 0);
+  assert.deepEqual(await source.feed?.list(), [item]);
+  await source.feed?.run(item.ref, { proposalFeed: "code", publish: "hold" });
+  await source.feed?.release(item.ref);
+  assert.deepEqual(seen, ["run", "release"]);
+});
