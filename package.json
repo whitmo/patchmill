@@ -39,6 +39,7 @@
   "description": "An agent-driven software factory where humans and agents collaborate to preserve software craftsmanship.",
   "type": "module",
   "exports": {
+    "./package.json": "./package.json",
     "./feed": {
       "types": "./dist/src/feed/index.d.ts",
       "import": "./dist/src/feed/index.js"
