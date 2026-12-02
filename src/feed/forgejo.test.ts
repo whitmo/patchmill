@@ -32,9 +32,14 @@ test("Forgejo Feed transport follows short pages when server caps results below 
   const host = new ForgejoHost({
     repoRoot: ".",
     login: "",
+    instance: "https://forge.test/git",
     runner: async (command, args) => {
       if (command === "git")
-        return { code: 0, stdout: "git@forge.test:o/issues.git\n", stderr: "" };
+        return {
+          code: 0,
+          stdout: "https://forge.test/git/o/issues.git\n",
+          stderr: "",
+        };
       const endpoint = args[1] ?? "";
       seen.push(endpoint);
       const page = Number(endpoint.match(/page=(\d+)/)?.[1] ?? 1);
@@ -74,6 +79,7 @@ test("Forgejo Feed transport follows short pages when server caps results below 
       return { code: 0, stdout: JSON.stringify(raw), stderr: "" };
     },
   });
+  assert.equal(await host.pushRepository(), "o/issues");
   const detail = await host.feedIssue(7);
   assert.deepEqual(
     detail.comments.map((x) => x.id),

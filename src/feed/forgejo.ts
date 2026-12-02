@@ -11,6 +11,7 @@ export function createForgejoFeed(input: Config & { runner: CommandRunner }) {
     new ForgejoHost({
       repoRoot: input.repoRoot,
       login: input.config.host.login,
+      instance: input.instance,
       runner: input.runner,
     }),
   );

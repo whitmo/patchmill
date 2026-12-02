@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -210,6 +211,12 @@ test("GitHub feed lists tickets and details with associated owned proposals", as
   await assert.rejects(feed.getWorkItem("task-uuid"), /numeric/);
 });
 
+test("an unrelated orphan PR cannot break another ticket detail", async () => {
+  const { feed, changePull } = fixture();
+  changePull({ ...proposal, headBranch: "agent/issue-999-old" });
+  assert.deepEqual((await feed.getWorkItem("7")).proposals, []);
+});
+
 test("listing pages proposals only once for multiple issues", async () => {
   const { feed, events, addIssue } = fixture();
   addIssue();
@@ -268,7 +275,13 @@ test("local Feed posts the exact question before storing its URL; failures leave
       config,
       root,
     );
-    const store = new StateStore(stateDir(root));
+    const store = new StateStore(
+      join(
+        stateDir(root),
+        "feeds",
+        createHash("sha256").update(feed.source).digest("hex"),
+      ),
+    );
     failQuestion();
     await assert.rejects(
       feed.setStatus("7", {
@@ -290,7 +303,27 @@ test("local Feed posts the exact question before storing its URL; failures leave
       (await store.readStatus(7))[0]?.questionUrl,
       "https://github.com/question",
     );
+    assert.deepEqual(await new StateStore(stateDir(root)).readStatus(7), []);
     assert.deepEqual(events, ["actual?"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("local Feed status does not cross provider instances with the same repository name", async () => {
+  const root = await mkdtemp(join(tmpdir(), "feed-local-sources-"));
+  try {
+    const config = {
+      ...DEFAULT_CONFIG,
+      workflow: { ...DEFAULT_CONFIG.workflow, stateTracking: "local" as const },
+    };
+    const first = fixture("https://github.com", config, root).feed;
+    const second = fixture("https://other.example", config, root).feed;
+    await first.setStatus("7", { status: "needsInfo", summary: "one" });
+    assert.equal((await second.getWorkItem("7")).status, "untriaged");
+    await second.setStatus("7", { status: "done", summary: "two" });
+    assert.equal((await first.getWorkItem("7")).status, "needsInfo");
+    assert.deepEqual(await new StateStore(stateDir(root)).readStatus(7), []);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

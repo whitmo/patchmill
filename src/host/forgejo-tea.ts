@@ -99,14 +99,19 @@ export class ForgejoHost implements Host, RepositorySetupHost {
   private readonly runner: CommandRunner;
   private readonly repoRoot: string;
   private readonly login: string;
+  private readonly originPath: string | undefined;
   constructor(options: {
     runner: CommandRunner;
     repoRoot: string;
     login: string;
+    instance?: string;
   }) {
     this.runner = options.runner;
     this.repoRoot = options.repoRoot;
     this.login = options.login;
+    this.originPath = options.instance
+      ? new URL(options.instance).pathname
+      : undefined;
   }
   private async run(args: string[], withLogin = true) {
     const argv = [
@@ -118,7 +123,10 @@ export class ForgejoHost implements Host, RepositorySetupHost {
     return result;
   }
   private async slug(target?: RepositoryTarget): Promise<string> {
-    return target?.slug ?? originRepository(this.runner, this.repoRoot);
+    return (
+      target?.slug ??
+      originRepository(this.runner, this.repoRoot, this.originPath)
+    );
   }
   private async scoped(args: string[], target?: RepositoryTarget) {
     return this.run([...args, "--repo", await this.slug(target)]);
@@ -390,7 +398,7 @@ export class ForgejoHost implements Host, RepositorySetupHost {
     ]);
   }
   async pushRepository(): Promise<string> {
-    return originRepository(this.runner, this.repoRoot);
+    return originRepository(this.runner, this.repoRoot, this.originPath);
   }
   async listOpenPullRequests(): Promise<PullRequest[]> {
     return (

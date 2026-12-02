@@ -1,7 +1,11 @@
+import { createHash } from "node:crypto";
+import { join } from "node:path";
 import type { PatchmillConfig } from "../config/config.ts";
 import type { Host, Issue, PullRequest } from "../host/types.ts";
 import { isIssueBranch } from "../kernel/names.ts";
 import { createWorkflowState } from "../kernel/workflow-factory.ts";
+import { LocalWorkflowState } from "../kernel/local-workflow.ts";
+import { StateStore, stateDir } from "../state/store.ts";
 import type { StatusUpdate } from "../kernel/workflow-state.ts";
 import type { Feed, Proposal, Reply, WorkItem } from "./types.ts";
 
@@ -56,13 +60,30 @@ export function providerFeed(
   const instance = `${base.origin.toLowerCase()}${base.pathname.replace(/\/$/, "")}`;
   const repositoryUrl = `${instance}/${input.repository}`;
   const source = `${provider}:${repositoryUrl.toLowerCase()}`;
-  const workflow = createWorkflowState({
-    config: input.config,
-    host,
-    repoRoot: input.repoRoot,
-    now: () => new Date(),
-    warn: () => {},
-  });
+  const now = () => new Date();
+  const warn = () => {};
+  const workflow =
+    input.config.workflow.stateTracking === "local"
+      ? new LocalWorkflowState({
+          host,
+          store: new StateStore(
+            join(
+              stateDir(input.repoRoot),
+              "feeds",
+              createHash("sha256").update(source).digest("hex"),
+            ),
+            warn,
+          ),
+          now,
+          warn,
+        })
+      : createWorkflowState({
+          config: input.config,
+          host,
+          repoRoot: input.repoRoot,
+          now,
+          warn,
+        });
   async function checkRepository(): Promise<void> {
     const repo = await host.repository();
     if (
@@ -124,6 +145,7 @@ export function providerFeed(
   async function proposals(n: number): Promise<Proposal[]> {
     const results: Proposal[] = [];
     for (const pr of await host.feedPulls()) {
+      if (branchIssue(pr.headBranch) !== n) continue;
       if ((await owned(pr)) === n) results.push(mapProposal(pr, n));
     }
     return results;

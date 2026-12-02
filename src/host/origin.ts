@@ -4,6 +4,7 @@ import { CommandFailedError, type CommandRunner } from "../process/command.ts";
 export async function originRepository(
   runner: CommandRunner,
   repoRoot: string,
+  originPath = "",
 ): Promise<string> {
   const args = ["remote", "get-url", "origin"];
   const result = await runner("git", args, { cwd: repoRoot });
@@ -20,6 +21,9 @@ export async function originRepository(
     }
   } else path = /^(?:[^@\s]+@)?[^:\s/]+:([^\s]+)$/u.exec(origin)?.[1];
   path = path?.replace(/\.git$/u, "");
+  const prefix = originPath.replace(/^\/+|\/+$/gu, "");
+  if (prefix && path?.startsWith(`${prefix}/`))
+    path = path.slice(prefix.length + 1);
   if (
     !path ||
     !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(path) ||
