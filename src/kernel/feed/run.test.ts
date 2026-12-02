@@ -4,10 +4,17 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_CONFIG } from "../../config/config.ts";
-import type { Feed, Request, Comment } from "../../feed/types.ts";
+import type {
+  Feed,
+  FeedItem,
+  Request,
+  Comment,
+  Proposal,
+} from "../../feed/types.ts";
 import type { WorktreeInput } from "../git.ts";
 import type { PhaseLaunch, PhaseRun } from "../launch.ts";
 import { FeedQueue } from "./queue.ts";
+import { FeedPublication, type ProposalRoute } from "./publication.ts";
 import { runOneFeedItem } from "./run.ts";
 
 const request: Request = {
@@ -227,6 +234,132 @@ test("a corrupted run record cannot redirect Git to another worktree", async () 
       /invalid.*run|worktree/i,
     );
     assert.equal(f.worktrees.length, 1);
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+function publicationFor(f: Awaited<ReturnType<typeof setup>>) {
+  const published: FeedItem[] = [];
+  const target: Feed = {
+    source: "github:o/code",
+    describe: () => ({ read: ["proposal"], write: ["proposal"] }),
+    list: async () => ({ items: published }),
+    get: async () => {
+      throw Error("unused");
+    },
+    update: async () => {
+      throw Error("unused");
+    },
+    create: async (input) => {
+      if (input.kind !== "proposal") throw Error("unexpected write");
+      const created: Proposal = {
+        kind: "proposal",
+        ref: { source: "github:o/code", kind: "proposal", id: "41" },
+        request: input.request,
+        title: input.title,
+        body: input.body,
+        author: "bot",
+        createdAt: "2026-01-03",
+        revision: "one",
+        state: "open",
+        draft: true,
+        headRepository: input.headRepository,
+        headBranch: input.headBranch,
+        baseBranch: input.baseBranch,
+      };
+      published.push(created);
+      return created;
+    },
+  };
+  const publication = new FeedPublication(f.root, [target], {
+    hasUncommittedChanges: async () => false,
+    pushPlanningHead: async () => {},
+  });
+  const route: ProposalRoute = {
+    destination: target.source,
+    headRepository: "o/code",
+    baseBranch: "main",
+    title: "Task",
+    hold: true,
+  };
+  return { publication, route, published };
+}
+
+test("held route is selected before the worker runs and remains held after restart", async () => {
+  const f = await setup();
+  try {
+    const pub = publicationFor(f);
+    f.deps.publication = pub.publication;
+    f.interrupt(true);
+    await assert.rejects(
+      runOneFeedItem(request.ref, f.deps, { route: pub.route }),
+      /interrupted/,
+    );
+    assert.equal(
+      (await pub.publication.route(request.ref))?.destination,
+      pub.route.destination,
+    );
+    f.interrupt(false);
+    const result = await runOneFeedItem(
+      request.ref,
+      { ...f.deps, queue: new FeedQueue(f.root) },
+      {},
+    );
+    assert.equal(result.status, "ready-to-publish");
+    assert.equal(pub.published.length, 0);
+    assert.equal(
+      (await pub.publication.releaseProposal(request.ref)).kind,
+      "proposal",
+    );
+    assert.equal(pub.published.length, 1);
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test("an explicit no-hold route publishes only after successful work", async () => {
+  const f = await setup();
+  try {
+    const pub = publicationFor(f);
+    f.deps.publication = pub.publication;
+    const result = await runOneFeedItem(request.ref, f.deps, {
+      route: { ...pub.route, hold: false },
+    });
+    assert.equal(result.status, "published");
+    assert.equal(pub.published.length, 1);
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test("direct agent PR on a held route fails rather than claiming a held candidate", async () => {
+  const f = await setup();
+  try {
+    const pub = publicationFor(f);
+    f.deps.publication = pub.publication;
+    f.deps.launch = async (input) => {
+      pub.published.push({
+        kind: "proposal",
+        ref: { source: pub.route.destination, kind: "proposal", id: "99" },
+        title: "Unauthorized",
+        body: "agent posted",
+        author: "bot",
+        createdAt: "2026-01-03",
+        revision: "one",
+        state: "open",
+        draft: true,
+        headRepository: "o/code",
+        headBranch: input.worktree.split("/").pop()!.replace(/^/, "agent/"),
+        baseBranch: "main",
+      });
+      return done;
+    };
+    await assert.rejects(
+      runOneFeedItem(request.ref, f.deps, { route: pub.route }),
+      /unsolicited.*PR/i,
+    );
+    assert.deepEqual((await f.deps.queue.next())?.ref, request.ref);
   } finally {
     await rm(f.root, { recursive: true, force: true });
   }

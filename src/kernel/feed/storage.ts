@@ -13,7 +13,10 @@ export class FeedStore {
   constructor(repoRoot: string) {
     this.root = join(stateDir(repoRoot), "feed");
   }
-  path(bucket: "queue" | "intents" | "runs", ref: FeedRef): string {
+  path(
+    bucket: "queue" | "intents" | "runs" | "publications",
+    ref: FeedRef,
+  ): string {
     const slug = ref.id.replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 40) || "item";
     const hash = createHash("sha256")
       .update(feedKey(ref))
@@ -60,7 +63,9 @@ export class FeedStore {
       throw new Error(`Invalid Feed record: ${path}`, { cause: error });
     }
   }
-  async list<T>(bucket: "queue" | "intents" | "runs"): Promise<T[]> {
+  async list<T>(
+    bucket: "queue" | "intents" | "runs" | "publications",
+  ): Promise<T[]> {
     const directory = join(this.root, bucket);
     let names: string[];
     try {

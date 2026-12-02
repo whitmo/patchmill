@@ -14,6 +14,22 @@ type Intent = {
   state: "pending" | "complete";
   created?: FeedItem;
 };
+export function intentIdFor(origin: FeedRef, write: FeedCreate): string {
+  const identity =
+    write.kind === "proposal"
+      ? [
+          feedKey(origin),
+          write.kind,
+          write.headRepository,
+          write.headBranch,
+          write.baseBranch,
+        ]
+      : [feedKey(origin), write];
+  return createHash("sha256")
+    .update(JSON.stringify(identity))
+    .digest("hex")
+    .slice(0, 24);
+}
 export function markerForIntent(id: string): string {
   if (!/^[a-f0-9]{24}$/.test(id)) throw new Error("Invalid Feed intent ID");
   return `<!-- patchmill-feed:${id} -->`;
@@ -26,20 +42,7 @@ export class Provenance {
   }
 
   async begin(origin: FeedRef, write: FeedCreate): Promise<string> {
-    const identity =
-      write.kind === "proposal"
-        ? [
-            feedKey(origin),
-            write.kind,
-            write.headRepository,
-            write.headBranch,
-            write.baseBranch,
-          ]
-        : [feedKey(origin), write];
-    const id = createHash("sha256")
-      .update(JSON.stringify(identity))
-      .digest("hex")
-      .slice(0, 24);
+    const id = intentIdFor(origin, write);
     await this.store.withLock(async () => {
       const path = this.store.intentPath(id);
       const old = await this.store.read<Intent>(path);
