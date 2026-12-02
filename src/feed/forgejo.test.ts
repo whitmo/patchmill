@@ -99,6 +99,7 @@ test("Forgejo Feed matches the GitHub contract and rejects foreign heads and unk
     feedRepositoryUrl: async () => "https://forge.test/git/o/issues",
     pushRepository: async () => "o/code",
     listOpenIssues: async () => [issue],
+    listIssuesSince: async () => [issue],
     feedIssue: async (n: number) => {
       if (n !== 7) throw Error("missing");
       return {
@@ -124,6 +125,18 @@ test("Forgejo Feed matches the GitHub contract and rejects foreign heads and unk
       if (n !== 9) throw Error("missing PR");
       return pr;
     },
+    feedPullComments: async (n: number) =>
+      n === 9
+        ? [
+            {
+              id: "75",
+              category: "review",
+              author: "reviewer",
+              body: "feedback",
+              createdAt: "2026-01-04",
+            },
+          ]
+        : [],
     listLabels: async () => Object.values(DEFAULT_CONFIG.labels),
     createLabel: async () => {},
     setLabels: async () => {
@@ -170,4 +183,20 @@ test("Forgejo Feed matches the GitHub contract and rejects foreign heads and unk
   ]);
   await feed.updateProposalBody("9", "new");
   assert.ok(changes.includes("body:new"));
+  const { items } = await feed.list();
+  assert.equal(items.filter((entry) => entry.kind === "proposal").length, 3);
+  assert.ok(
+    items.some(
+      (entry) => entry.kind === "comment" && entry.ref.id === "review:9:75",
+    ),
+  );
+  assert.deepEqual(feed.describe().write, []);
+  await assert.rejects(
+    feed.create({
+      kind: "comment",
+      parent: { source: feed.source, kind: "request", id: "7" },
+      body: "no",
+    }),
+    /unsupported/i,
+  );
 });

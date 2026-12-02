@@ -40,6 +40,8 @@ type RawPull = {
   draft?: boolean;
   title: string;
   body: string | null;
+  user?: { login: string };
+  created_at?: string;
   head: {
     ref: string;
     /** The branch name; Forgejo keeps it here after it deletes the branch. */
@@ -254,14 +256,72 @@ export class ForgejoHost implements Host, RepositorySetupHost {
       })),
     };
   }
-  async feedPulls(): Promise<PullRequest[]> {
+  async feedPulls(): Promise<
+    (PullRequest & { title: string; author: string; createdAt: string })[]
+  > {
     return (
       await this.feedPages<RawPull>("/repos/{owner}/{repo}/pulls?state=all")
-    ).map(mapPull);
+    ).map((raw) => ({
+      ...mapPull(raw),
+      title: raw.title,
+      author: raw.user?.login ?? "",
+      createdAt: raw.created_at ?? "",
+    }));
   }
-  async feedPull(n: number): Promise<PullRequest> {
+  async feedPullComments(n: number) {
+    type Raw = {
+      id: number;
+      html_url: string;
+      user: { login: string };
+      body: string | null;
+      created_at: string;
+    };
+    const endpoints = [
+      ["discussion", `/repos/{owner}/{repo}/issues/${n}/comments`],
+      ["review", `/repos/{owner}/{repo}/pulls/${n}/reviews`],
+      ["inline", `/repos/{owner}/{repo}/pulls/${n}/comments`],
+    ] as const;
+    const comments: {
+      id: string;
+      category: "discussion" | "review" | "inline";
+      author: string;
+      body: string;
+      createdAt: string;
+      url?: string;
+    }[] = [];
+    for (const [category, endpoint] of endpoints) {
+      for (const raw of await this.feedPages<Raw>(endpoint)) {
+        if (
+          !Number.isSafeInteger(raw.id) ||
+          !raw.user?.login ||
+          typeof raw.body !== "string"
+        )
+          throw new Error("Invalid Forgejo Feed pull comment");
+        if (category === "review" && !raw.body.trim()) continue;
+        comments.push({
+          id: String(raw.id),
+          category,
+          author: raw.user.login,
+          body: raw.body,
+          createdAt: raw.created_at,
+          url: raw.html_url,
+        });
+      }
+    }
+    return comments;
+  }
+  async feedPull(
+    n: number,
+  ): Promise<
+    PullRequest & { title: string; author: string; createdAt: string }
+  > {
     const raw = await this.api<RawPull>(`/repos/{owner}/{repo}/pulls/${n}`);
-    return mapPull(raw);
+    return {
+      ...mapPull(raw),
+      title: raw.title,
+      author: raw.user?.login ?? "",
+      createdAt: raw.created_at ?? "",
+    };
   }
   async viewIssue(n: number): Promise<Issue> {
     const raw = await this.api<RawIssue>(`/repos/{owner}/{repo}/issues/${n}`);

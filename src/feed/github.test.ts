@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { feedKey } from "./types.ts";
 import { test } from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -22,7 +23,14 @@ const issue: Issue = {
   createdAt: "2026-01-01",
   comments: [],
 };
-const proposal: PullRequest = {
+const proposal: PullRequest & {
+  title: string;
+  author: string;
+  createdAt: string;
+} = {
+  title: "Implementation",
+  author: "developer",
+  createdAt: "2026-01-03",
   number: 9,
   url: "https://github.com/o/issues/pull/9",
   state: "merged",
@@ -41,7 +49,8 @@ function fixture(
   let questionsFail = false;
   let labelFail = false;
   let extra = false;
-  let pr: PullRequest = proposal;
+  let closed = false;
+  let pr: typeof proposal = proposal;
   const host = {
     repository: async () => ({
       owner: "o",
@@ -53,20 +62,30 @@ function fixture(
     listOpenIssues: async () =>
       extra ? [issue, { ...issue, number: 8 }] : [issue],
     listOpenPullRequests: async () => [],
-    listIssuesSince: async () => [issue],
+    listIssuesSince: async () =>
+      closed
+        ? [issue, { ...issue, number: 8, state: "closed" as const }]
+        : [issue],
     listCommentsSince: async () => [],
     viewIssue: async (n: number) => {
-      if (n !== 7 && !(n === 8 && extra)) throw Error("missing issue");
-      return { ...issue, number: n };
-    },
-    feedIssue: async (n: number) => {
-      if (n !== 7 && !(n === 8 && extra)) throw Error("missing issue");
+      if (n !== 7 && !(n === 8 && (extra || closed)))
+        throw Error("missing issue");
       return {
         ...issue,
         number: n,
+        state: n === 8 && closed ? ("closed" as const) : issue.state,
+      };
+    },
+    feedIssue: async (n: number) => {
+      if (n !== 7 && !(n === 8 && (extra || closed)))
+        throw Error("missing issue");
+      return {
+        ...issue,
+        number: n,
+        state: n === 8 && closed ? ("closed" as const) : issue.state,
         comments: [
           {
-            id: "c1",
+            id: n === 8 ? "c8" : "c1",
             author: "sam",
             body: "reply",
             createdAt: "2026-01-02",
@@ -83,11 +102,103 @@ function fixture(
         { ...proposal, number: 11, headRepository: null },
       ];
     },
+    feedPullComments: async (n: number) =>
+      n === 9
+        ? [
+            {
+              id: "c9",
+              category: "discussion",
+              author: "alice",
+              body: "PR discussion",
+              createdAt: "2026-01-03",
+              url: "https://github.com/comment/9",
+            },
+            {
+              id: "r9",
+              category: "review",
+              author: "bob",
+              body: "Review feedback",
+              createdAt: "2026-01-04",
+              url: "https://github.com/review/9",
+            },
+          ]
+        : [],
     feedPull: async (n: number) => {
       if (n === 9) return pr;
       if (n === 10) return { ...pr, number: 10, headRepository: "other/code" };
       if (n === 11) return { ...pr, number: 11, headRepository: null };
       throw Error("not a PR");
+    },
+    feedCreateIssue: async (title: string, body: string) => {
+      events.push(`feed-create-request:${title}`);
+      return { ...issue, number: 55, title, body };
+    },
+    feedCreateComment: async (n: number, body: string) => {
+      events.push(`feed-create-comment:${n}`);
+      return {
+        id: "456",
+        author: "developer",
+        body,
+        createdAt: "2026-01-05",
+        url: "https://github.com/comment/456",
+      };
+    },
+    feedCreatePull: async (input: {
+      title: string;
+      body: string;
+      headBranch: string;
+      baseBranch: string;
+      draft: boolean;
+    }) => {
+      events.push(`feed-create-proposal:${input.title}`);
+      return {
+        ...proposal,
+        number: 57,
+        title: input.title,
+        body: input.body,
+        headBranch: input.headBranch,
+        baseBranch: input.baseBranch,
+        draft: input.draft,
+      };
+    },
+    feedUpdateIssue: async (
+      n: number,
+      change: { body?: string; state?: "open" | "closed" | "merged" },
+    ) => {
+      events.push(`feed-update-request:${n}`);
+      return {
+        ...issue,
+        body: change.body ?? issue.body,
+        state:
+          change.state === "closed" ? ("closed" as const) : ("open" as const),
+      };
+    },
+    feedUpdateComment: async (_id: string, body: string) => {
+      events.push(`feed-update-comment:${body}`);
+      return {
+        id: "c1",
+        author: "sam",
+        body,
+        createdAt: "2026-01-01",
+        url: "https://github.com/comment/1",
+      };
+    },
+    feedUpdatePull: async (
+      n: number,
+      change: {
+        body?: string;
+        state?: "open" | "closed" | "merged";
+        draft?: boolean;
+      },
+    ) => {
+      events.push(`feed-update-proposal:${n}`);
+      pr = {
+        ...pr,
+        body: change.body ?? pr.body,
+        draft: change.draft ?? pr.draft,
+        state: change.state === "closed" ? "closed" : pr.state,
+      };
+      return pr;
     },
     listLabels: async () => Object.values(DEFAULT_CONFIG.labels),
     createLabel: async () => {},
@@ -123,7 +234,10 @@ function fixture(
     addIssue: () => {
       extra = true;
     },
-    changePull: (value: PullRequest) => {
+    addClosedIssue: () => {
+      closed = true;
+    },
+    changePull: (value: typeof proposal) => {
       pr = value;
     },
   };
@@ -342,22 +456,165 @@ test("writes validate issues and recheck proposal ownership", async () => {
   assert.ok(!events.includes("update:new"));
 });
 
-test("provider rejects unsupported canonical writes without making a Host call", async () => {
+test("provider rejects foreign Feed writes without making a Host call", async () => {
   const { feed, events } = fixture();
   await assert.rejects(
     feed.create({
       kind: "comment",
-      parent: { source: feed.source, kind: "request", id: "7" },
+      parent: { source: "foreign", kind: "request", id: "7" },
       body: "reply",
     }),
-    /unsupported/i,
+    /source/i,
   );
   await assert.rejects(
     feed.update(
-      { source: feed.source, kind: "request", id: "7" },
+      { source: "foreign", kind: "request", id: "7" },
       { status: "ready" },
+    ),
+    /source/i,
+  );
+  assert.deepEqual(events, []);
+});
+
+test("canonical hosted list keeps requests, comments and proposals distinct", async () => {
+  const { feed } = fixture();
+  const { items } = await feed.list();
+  assert.ok(
+    items.some((entry) => entry.kind === "request" && entry.ref.id === "7"),
+  );
+  assert.ok(
+    items.some(
+      (entry) => entry.kind === "comment" && entry.ref.id === "issue:c1",
+    ),
+  );
+  const pr = items.find(
+    (entry) => entry.kind === "proposal" && entry.ref.id === "9",
+  );
+  assert.equal(pr?.kind === "proposal" && pr.title, "Implementation");
+  assert.equal(pr?.author, "developer");
+  assert.equal(pr?.createdAt, "2026-01-03");
+  const foreign = items.find(
+    (entry) => entry.kind === "proposal" && entry.ref.id === "10",
+  );
+  assert.equal(foreign?.kind === "proposal" && foreign.request, undefined);
+  const discussion = items.find(
+    (entry) => entry.kind === "comment" && entry.ref.id === "issue:c9",
+  );
+  const review = items.find(
+    (entry) => entry.kind === "comment" && entry.ref.id === "review:9:r9",
+  );
+  assert.equal(
+    discussion?.kind === "comment" && discussion.parent.kind,
+    "proposal",
+  );
+  assert.equal(review?.kind === "comment" && review.parent.id, "9");
+  assert.notEqual(
+    feedKey({ source: feed.source, kind: "request", id: "9" }),
+    feedKey({ source: feed.source, kind: "proposal", id: "9" }),
+  );
+  assert.equal(
+    (await feed.get({ source: feed.source, kind: "comment", id: "issue:c1" }))
+      .kind,
+    "comment",
+  );
+});
+
+test("GitHub canonical writes return created identities and preserve failure boundaries", async () => {
+  const { feed, events } = fixture();
+  const request = { source: feed.source, kind: "request" as const, id: "7" };
+  const comment = await feed.create({
+    kind: "comment",
+    parent: request,
+    body: "Need detail",
+  });
+  assert.equal(comment.ref.id, "issue:456");
+  assert.equal(comment.kind === "comment" && comment.parent.id, "7");
+  const proposal = await feed.create({
+    kind: "proposal",
+    request,
+    title: "Change",
+    body: "work",
+    headRepository: "o/code",
+    headBranch: "agent/issue-7-change",
+    baseBranch: "main",
+    draft: true,
+  });
+  assert.equal(proposal.kind, "proposal");
+  assert.equal(proposal.ref.id, "57");
+  assert.deepEqual(events, [
+    "feed-create-comment:7",
+    "feed-create-proposal:Change",
+  ]);
+  await assert.rejects(
+    feed.update(request, { expectedRevision: "stale", body: "new" }),
+    /revision/i,
+  );
+  assert.deepEqual(
+    events.filter((event) => event.startsWith("feed-")),
+    ["feed-create-comment:7", "feed-create-proposal:Change"],
+  );
+});
+
+test("canonical hosted updates keep status and proposal lifecycle distinct", async () => {
+  const { feed, events } = fixture();
+  const request = { source: feed.source, kind: "request" as const, id: "7" };
+  const updated = await feed.update(request, {
+    body: "revised",
+    status: "ready",
+  });
+  assert.equal(updated.kind === "request" && updated.body, "revised");
+  assert.equal(updated.kind === "request" && updated.status, "ready");
+  const proposal = await feed.update(
+    { source: feed.source, kind: "proposal", id: "9" },
+    { draft: false, body: "published" },
+  );
+  assert.equal(proposal.kind === "proposal" && proposal.draft, false);
+  assert.equal(proposal.kind === "proposal" && proposal.body, "published");
+  assert.ok(events.includes("feed-update-request:7"));
+  assert.ok(events.includes("feed-update-proposal:9"));
+});
+
+test("GitHub edits issue discussions but rejects unsupported review writes", async () => {
+  const { feed, events } = fixture();
+  const changed = await feed.update(
+    { source: feed.source, kind: "comment", id: "issue:c1" },
+    { body: "clarified" },
+  );
+  assert.equal(changed.body, "clarified");
+  assert.equal(changed.ref.id, "issue:c1");
+  assert.ok(events.includes("feed-update-comment:clarified"));
+  await assert.rejects(
+    feed.update(
+      { source: feed.source, kind: "comment", id: "review:9:r9" },
+      { body: "no" },
     ),
     /unsupported/i,
   );
-  assert.deepEqual(events, []);
+  assert.equal(
+    events.filter((event) => event.startsWith("feed-update-comment")).length,
+    1,
+  );
+});
+
+test("canonical hosted Feed can list and revisit closed issue comments", async () => {
+  const { feed, addClosedIssue } = fixture();
+  addClosedIssue();
+  const items = (await feed.list()).items;
+  assert.ok(
+    items.some(
+      (entry) =>
+        entry.kind === "request" &&
+        entry.ref.id === "8" &&
+        entry.state === "closed",
+    ),
+  );
+  const ref = { source: feed.source, kind: "comment" as const, id: "issue:c8" };
+  assert.equal((await feed.get(ref)).kind, "comment");
+});
+
+test("canonical listing fetches proposals once rather than per issue", async () => {
+  const { feed, events, addIssue } = fixture();
+  addIssue();
+  await feed.list();
+  assert.equal(events.filter((event) => event === "fetch-pulls").length, 1);
 });

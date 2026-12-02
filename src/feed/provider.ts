@@ -2,9 +2,16 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { PatchmillConfig } from "../config/config.ts";
 import type { Host, Issue, PullRequest } from "../host/types.ts";
-import { isIssueBranch } from "../kernel/names.ts";
+import {
+  branchIssue,
+  hostedRequest,
+  hostedComment,
+  hostedProposal,
+  hostedPullComments,
+} from "./hosted-items.ts";
 import { createWorkflowState } from "../kernel/workflow-factory.ts";
 import { LocalWorkflowState } from "../kernel/local-workflow.ts";
+import { feedKey } from "./types.ts";
 import { StateStore, stateDir } from "../state/store.ts";
 import type { StatusUpdate } from "../kernel/workflow-state.ts";
 import type {
@@ -15,17 +22,44 @@ import type {
   LegacyWorkItem,
   Request,
   FeedRef,
+  Comment,
+  Proposal,
+  FeedCreate,
+  FeedUpdate,
 } from "./types.ts";
 
 export type FeedIssue = Omit<Issue, "comments"> & {
   comments: (Issue["comments"][number] & { id: string })[];
 };
 /** Provider-private transport. The legacy Host contract is unchanged. */
+export type FeedPull = PullRequest & {
+  title?: string;
+  author?: string;
+  createdAt?: string;
+};
 export type FeedHost = Host & {
   feedRepositoryUrl(): Promise<string>;
   feedIssue(n: number): Promise<FeedIssue>;
-  feedPulls(): Promise<PullRequest[]>;
-  feedPull(n: number): Promise<PullRequest>;
+  feedPulls(): Promise<FeedPull[]>;
+  feedPull(n: number): Promise<FeedPull>;
+  feedCreateIssue?(title: string, body: string): Promise<Issue>;
+  feedCreateComment?(n: number, body: string): Promise<LegacyReply>;
+  feedCreatePull?(
+    input: Extract<FeedCreate, { kind: "proposal" }>,
+  ): Promise<FeedPull>;
+  feedUpdateComment?(id: string, body: string): Promise<LegacyReply>;
+  feedUpdateIssue?(n: number, change: FeedUpdate): Promise<Issue>;
+  feedUpdatePull?(n: number, change: FeedUpdate): Promise<FeedPull>;
+  feedPullComments?(n: number): Promise<
+    {
+      id: string;
+      category: "discussion" | "review" | "inline";
+      author: string;
+      body: string;
+      createdAt: string;
+      url?: string;
+    }[]
+  >;
 };
 export type ProviderInput = {
   repoRoot: string;
@@ -43,12 +77,6 @@ function number(id: string): number {
     throw new Error(`Invalid numeric provider id: ${id}`);
   return Number(id);
 }
-function branchIssue(branch: string): number | undefined {
-  const match = /^agent\/issue-([1-9]\d*)(?:-|$)/.exec(branch);
-  const n = match ? Number(match[1]) : NaN;
-  return Number.isSafeInteger(n) && isIssueBranch(n, branch) ? n : undefined;
-}
-
 export function providerFeed(
   provider: "github" | "forgejo",
   input: ProviderInput,
@@ -202,22 +230,14 @@ export function providerFeed(
       throw new Error(`Proposal ${id} is not owned by this Feed`);
     return mapProposal(pr, n);
   }
-  function mapRequest(old: LegacyWorkItem): Request {
-    return {
-      kind: "request",
-      ref: { source, kind: "request", id: old.id },
-      title: old.title,
-      body: old.body,
-      author: old.author,
-      createdAt: old.createdAt,
-      url: old.url,
-      state: old.state,
-      status: old.status,
-      revision: createHash("sha256")
-        .update(JSON.stringify([old.title, old.body, old.state, old.status]))
-        .digest("hex"),
-    };
-  }
+  const mapRequest = (old: LegacyWorkItem) => hostedRequest(source, old);
+  const mapComment = (reply: LegacyReply, parent: FeedRef) =>
+    hostedComment(source, reply, parent);
+  const mapHostedProposal = (pr: FeedPull, request?: FeedRef) =>
+    hostedProposal(source, pr, request);
+  const pullComments = (pr: PullRequest) =>
+    hostedPullComments(source, provider, host, pr);
+
   const legacy: LegacyFeed = {
     source,
     async listWorkItems() {
@@ -286,20 +306,168 @@ export function providerFeed(
   return {
     ...legacy,
     source,
-    describe: () => ({ read: ["request"], write: [] }),
+    describe: () => ({
+      read: ["request", "comment", "proposal"],
+      write:
+        provider === "github"
+          ? [
+              ...(host.feedCreateIssue ? ["request" as const] : []),
+              ...(host.feedCreateComment ? ["comment" as const] : []),
+              ...(host.feedCreatePull ? ["proposal" as const] : []),
+            ]
+          : [],
+    }),
     async list() {
-      return { items: (await legacy.listWorkItems()).map(mapRequest) };
+      await checkRepository();
+      await workflow.sync();
+      const issues = await host.listIssuesSince();
+      const known = new Set(issues.map((issue) => issue.number));
+      const items: (Request | Comment | Proposal)[] = [];
+      for (const issue of issues) {
+        const detail = await item(issue.number);
+        const request = mapRequest({
+          ...detail,
+          id: String(detail.number),
+          source,
+          status: (await workflow.issue(detail.number)).status,
+          replies: [],
+          proposals: [],
+        });
+        items.push(request);
+        items.push(
+          ...detail.comments.map((reply) => mapComment(reply, request.ref)),
+        );
+      }
+      const push = await host.pushRepository();
+      for (const pr of await host.feedPulls()) {
+        const n = associatedIssue(pr, push);
+        const request: FeedRef | undefined =
+          n !== undefined && known.has(n)
+            ? { source, kind: "request", id: String(n) }
+            : undefined;
+        items.push(mapHostedProposal(pr, request));
+        items.push(...(await pullComments(pr)));
+      }
+      return { items };
     },
     async get(ref: FeedRef) {
-      if (ref.source !== source || ref.kind !== "request")
-        throw new Error("Unsupported Feed reference");
-      return mapRequest(await legacy.getWorkItem(ref.id));
+      if (ref.source !== source) throw new Error("Unsupported Feed source");
+      if (ref.kind === "request")
+        return mapRequest(await legacy.getWorkItem(ref.id));
+      if (ref.kind === "proposal") {
+        await checkRepository();
+        const pr = await host.feedPull(number(ref.id));
+        const n = associatedIssue(pr, await host.pushRepository());
+        const known =
+          n !== undefined &&
+          (await host.listIssuesSince()).some((issue) => issue.number === n);
+        return mapHostedProposal(
+          pr,
+          known ? { source, kind: "request", id: String(n) } : undefined,
+        );
+      }
+      const found = (await this.list()).items.find(
+        (item) => feedKey(item.ref) === feedKey(ref),
+      );
+      if (!found) throw new Error(`Unknown Feed comment: ${ref.id}`);
+      return found;
     },
-    async create() {
-      throw new Error("Unsupported Feed create operation");
+    async create(input: FeedCreate) {
+      await checkRepository();
+      if (input.kind === "request") {
+        if (!host.feedCreateIssue)
+          throw new Error("Unsupported Feed request creation");
+        const issue = await host.feedCreateIssue(input.title, input.body);
+        return mapRequest({
+          ...issue,
+          id: String(issue.number),
+          source,
+          status: "untriaged",
+          replies: [],
+          proposals: [],
+        });
+      }
+      if (input.kind === "comment") {
+        if (input.parent.source !== source)
+          throw new Error("Foreign Feed source for comment");
+        if (!host.feedCreateComment)
+          throw new Error("Unsupported Feed comment creation");
+        if (input.parent.kind === "request")
+          await item(number(input.parent.id));
+        else if (input.parent.kind === "proposal")
+          await host.feedPull(number(input.parent.id));
+        else throw new Error("Unsupported Feed comment parent");
+        return mapComment(
+          await host.feedCreateComment(number(input.parent.id), input.body),
+          input.parent,
+        );
+      }
+      if (!host.feedCreatePull)
+        throw new Error("Unsupported Feed proposal creation");
+      const created = await host.feedCreatePull(input);
+      if (!Number.isSafeInteger(created.number) || created.number <= 0)
+        throw new Error("Feed proposal creation returned no stable ID");
+      return { ...mapHostedProposal(created), request: input.request };
     },
-    async update() {
-      throw new Error("Unsupported Feed update operation");
+    async update(ref: FeedRef, change: FeedUpdate) {
+      if (ref.source !== source)
+        throw new Error("Foreign Feed source for update");
+      const current = await this.get(ref);
+      if (
+        change.expectedRevision !== undefined &&
+        change.expectedRevision !== current.revision
+      )
+        throw new Error(`Feed revision conflict for ${feedKey(ref)}`);
+      if (ref.kind === "request") {
+        if (change.draft !== undefined || change.state === "merged")
+          throw new Error("Unsupported Feed request update");
+        let issue: Issue | undefined;
+        if (change.body !== undefined || change.state !== undefined) {
+          if (!host.feedUpdateIssue)
+            throw new Error("Unsupported Feed issue update");
+          issue = await host.feedUpdateIssue(number(ref.id), change);
+        }
+        if (change.status !== undefined)
+          await legacy.setStatus(ref.id, { status: change.status });
+        if (!issue && change.status === undefined)
+          throw new Error("Unsupported empty Feed update");
+        return {
+          ...mapRequest({
+            ...(issue ?? (await item(number(ref.id)))),
+            id: ref.id,
+            source,
+            status:
+              change.status ??
+              (current.kind === "request" ? current.status : "untriaged"),
+            replies: [],
+            proposals: [],
+          }),
+          ...(change.status ? { status: change.status } : {}),
+        };
+      }
+      if (ref.kind === "proposal") {
+        if (change.status !== undefined)
+          throw new Error("Unsupported Feed proposal status");
+        if (!host.feedUpdatePull)
+          throw new Error("Unsupported Feed proposal update");
+        return mapHostedProposal(
+          await host.feedUpdatePull(number(ref.id), change),
+          current.kind === "proposal" ? current.request : undefined,
+        );
+      }
+      if (
+        change.body === undefined ||
+        change.status !== undefined ||
+        change.state !== undefined ||
+        change.draft !== undefined ||
+        !host.feedUpdateComment ||
+        ref.id.startsWith("review:")
+      )
+        throw new Error("Unsupported Feed comment update");
+      const reply = await host.feedUpdateComment(ref.id, change.body);
+      if (current.kind !== "comment")
+        throw new Error("Feed comment identity mismatch");
+      return { ...mapComment(reply, current.parent), ref };
     },
   };
 }

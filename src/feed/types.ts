@@ -51,7 +51,7 @@ export type Comment = FeedItemBase & {
 };
 export type Proposal = FeedItemBase & {
   kind: "proposal";
-  request: FeedRef;
+  request?: FeedRef;
   title: string;
   state: "open" | "merged" | "closed";
   draft: boolean;
