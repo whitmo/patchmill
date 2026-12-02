@@ -2,6 +2,7 @@ import { WORKFLOW_STATUSES } from "../kernel/workflow-state.ts";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { HostProviderId } from "../host/types.ts";
+import { parseWork, type WorkConfig } from "./work.ts";
 
 export const CONFIG_FILE = "patchmill.config.json";
 export type LabelsConfig = {
@@ -12,6 +13,7 @@ export type LabelsConfig = {
   unsuitable: string;
 };
 export type PatchmillConfig = {
+  work?: WorkConfig;
   cleanupHook?: string;
   host: {
     provider: HostProviderId;
@@ -319,7 +321,15 @@ export function parseConfig(raw: unknown): PatchmillConfig {
       }
     }
   }
-  walk(raw, config, "");
+  const { work, ...legacy } = raw;
+  walk(legacy, config, "");
+  if ("work" in raw) {
+    try {
+      config.work = parseWork(work);
+    } catch (error) {
+      throw new ConfigError((error as Error).message);
+    }
+  }
   checkRun(config.run);
   checkPi(config.pi);
   // Preserve diagnostic priority independently of status display order.

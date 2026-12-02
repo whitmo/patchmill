@@ -37,12 +37,18 @@ export function bundleFeed(members: readonly Feed[]): Feed {
     source,
     describe() {
       const read = new Set<FeedKind>();
-      const write = new Set<FeedKind>();
+      const write = new Map<FeedKind, number>();
       for (const feed of sources.values()) {
         for (const kind of feed.describe().read) read.add(kind);
-        for (const kind of feed.describe().write) write.add(kind);
+        for (const kind of feed.describe().write)
+          write.set(kind, (write.get(kind) ?? 0) + 1);
       }
-      return { read: [...read], write: [...write] };
+      return {
+        read: [...read],
+        write: [...write]
+          .filter(([, count]) => count === 1)
+          .map(([kind]) => kind),
+      };
     },
     async list(cursor) {
       let positions: Record<string, string> = {};

@@ -86,3 +86,11 @@ test("delegated read or update cannot silently change item identity", async () =
   await assert.rejects(bundle.get(wrong), /reference/i);
   await assert.rejects(bundle.update(wrong, { status: "ready" }), /reference/i);
 });
+
+test("bundle advertises writes only when a single member can accept them", () => {
+  const bundle = bundleFeed([
+    member("one", ["proposal"]).feed,
+    member("two", ["proposal"]).feed,
+  ]);
+  assert.equal(bundle.describe().write.includes("proposal"), false);
+});

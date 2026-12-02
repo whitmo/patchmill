@@ -513,3 +513,58 @@ test("skills.selection rejects a number", () => {
       /Invalid type for skills.selection/.test(error.message),
   );
 });
+
+test("Feed mode is opt-in and preserves every legacy Host default", () => {
+  const legacy = parseConfig({ host: { login: "operator" } });
+  assert.equal(legacy.work, undefined);
+  const feed = parseConfig({
+    host: { login: "operator" },
+    work: {
+      mode: "feed",
+      feeds: { tasks: { plugin: "./tasks.cjs", options: { source: "tasks" } } },
+      intake: { plugin: "bundle", members: ["tasks"] },
+      routes: { comment: "source", proposal: "tasks" },
+    },
+  });
+  assert.deepEqual(feed.host, legacy.host);
+  assert.equal(feed.work?.mode, "feed");
+  if (feed.work?.mode === "feed")
+    assert.equal(feed.work.publish.proposal, "hold");
+});
+
+test("Feed config rejects unsupported modes, unknown destinations and keys", () => {
+  const base = {
+    mode: "feed",
+    feeds: { tasks: { plugin: "./tasks.cjs" } },
+    intake: { plugin: "bundle", members: ["tasks"] },
+  };
+  assert.throws(
+    () => parseConfig({ work: { ...base, mode: "typo" } }),
+    /work.mode/,
+  );
+  assert.throws(
+    () => parseConfig({ work: { ...base, routes: { proposal: "missing" } } }),
+    /destination/i,
+  );
+  assert.throws(
+    () => parseConfig({ work: { ...base, surprise: true } }),
+    /Unknown config key.*work.surprise/,
+  );
+  assert.throws(
+    () =>
+      parseConfig({
+        work: { ...base, feeds: { tasks: { plugin: "x", typo: 1 } } },
+      }),
+    /Unknown config key.*typo/,
+  );
+  assert.throws(
+    () =>
+      parseConfig({
+        work: {
+          ...base,
+          feeds: { tasks: { plugin: "x", options: { token: 42 } } },
+        },
+      }),
+    /work.feeds/,
+  );
+});
