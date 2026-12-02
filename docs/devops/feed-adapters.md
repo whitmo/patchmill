@@ -27,14 +27,20 @@ The example belongs in `patchmill.config.json` alongside the existing
 configuration. `github` uses `gh`; `forgejo` needs
 `options.repository: "owner/repo"` and `options.instance` with its server URL. A
 plugin may be a CommonJS package resolved from the repository or a path relative
-to it. `work.intake` is what Patchmill reads; named `work.feeds` are proposal
-destinations and may also contain review comments. A `bundle` Feed lists several
-named Feeds: `{ "plugin": "bundle", "members": ["a", "b"] }`. A bundled intake
-requires a named proposal destination. The selected proposal Feed needs
-`options.repository` or `options.headRepository` (`owner/repo`) to identify the
-pushed Git head. The route defaults to `source` for a single writable intake;
-choose `work.routes.proposal` or `--proposal-feed NAME` when intake and code
-destinations differ. Publication defaults to `hold`; only
+to it. The bundled
+[Markdown specification example](../../extensions/file-feed/README.md) is
+read-only; install Patchmill locally to use `"plugin": "patchmill/file-feed"`,
+or copy its `plugin.cjs` into the project. The
+[dstask Feed extension](../../extensions/dstask-feed/README.md) provides native
+UUID Requests, structured notes and tagged Proposal tasks. `work.intake` is what
+Patchmill reads; named `work.feeds` are proposal destinations and may also
+contain review comments. A `bundle` Feed lists several named Feeds:
+`{ "plugin": "bundle", "members": ["a", "b"] }`. A bundled intake requires a
+named concrete proposal destination, not another bundle. The selected proposal
+Feed needs `options.repository` or `options.headRepository` (`owner/repo`) to
+identify the pushed Git head. The route defaults to `source` for a single
+writable intake; choose `work.routes.proposal` or `--proposal-feed NAME` when
+intake and code destinations differ. Publication defaults to `hold`; only
 `work.publish.proposal: "auto"` or `--publish-proposal auto` opts out.
 
 `patchmill run-once` and `patchmill run` read and queue Feed items and run a
@@ -93,6 +99,6 @@ Built-in GitHub and Forgejo Feeds use their providers for transport but do not
 make the Feed kernel depend on Host issue numbers.
 
 The older `getWorkItem`/`addReply` Feed contract is transitional and is not used
-by Feed mode. The dstask Host prototype is read-only; a writable dstask Feed
-with its own proposal convention and a reusable file-based example are separate
-follow-up work.
+by Feed mode. The older dstask Host prototype remains read-only. The dstask Feed
+extension commits to its configured task branch but does not push it; verify the
+code repository's `origin` and the task remote separately before release.
