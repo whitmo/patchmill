@@ -64,11 +64,11 @@ test(
       await mkdir(join(root, "external-feed"));
       await writeFile(
         join(root, "external-feed", "index.cjs"),
-        `module.exports = ({options}) => ({source: options.source, listWorkItems: async () => [], getWorkItem: async id => ({id}), getProposal: async id => ({id}), addReply: async () => '', setStatus: async () => [], updateProposalBody: async () => {}})`,
+        `module.exports = ({options}) => ({source: options.source, describe: () => ({read: ['request'], write: []}), list: async () => ({items: []}), get: async ref => ({ref}), create: async () => {throw Error('read-only')}, update: async () => {throw Error('read-only')}})`,
       );
       await writeFile(
         join(root, "read.mjs"),
-        `import { loadFeed, feedKey, createGitHubFeed, createForgejoFeed } from 'patchmill/feed'; const f = loadFeed({repoRoot: process.cwd(), plugin: './external-feed/index.cjs', options: {source: 'outside'}}); if ((await f.getWorkItem('task-uuid')).id !== 'task-uuid' || (await f.getProposal('pr-uuid')).id !== 'pr-uuid' || !feedKey({source: 'outside', kind: 'request', id: 'task-uuid'}) || !createGitHubFeed || !createForgejoFeed) throw Error('bad export');`,
+        `import { loadFeed, feedKey, createGitHubFeed, createForgejoFeed } from 'patchmill/feed'; const f = loadFeed({repoRoot: process.cwd(), plugin: './external-feed/index.cjs', options: {source: 'outside'}}); if ((await f.get({source: 'outside', kind: 'request', id: 'task-uuid'})).ref.id !== 'task-uuid' || !feedKey({source: 'outside', kind: 'request', id: 'task-uuid'}) || !createGitHubFeed || !createForgejoFeed) throw Error('bad export');`,
       );
       run(root, "node", ["read.mjs"]);
       await writeFile(

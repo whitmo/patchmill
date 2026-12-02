@@ -3,9 +3,11 @@ import { test } from "node:test";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadFeed } from "./factory.ts";
+import { loadFeed, loadConfiguredFeed } from "./factory.ts";
+import { DEFAULT_CONFIG } from "../config/config.ts";
+import type { CommandRunner } from "../process/command.ts";
 
-const plugin = `module.exports = ({options}) => ({ source: options.source, listWorkItems: async () => [], getWorkItem: async id => ({id, source: options.source, title: 'task', body: '', url: '', author: '', createdAt: '', state: 'open', status: 'untriaged', replies: [], proposals: []}), getProposal: async id => ({id, source: options.source, workItemId: 'task-uuid', url: '', state: 'open', draft: false, body: '', headRepository: '', headBranch: '', baseBranch: ''}), addReply: async () => {throw Error('read-only')}, setStatus: async () => {throw Error('read-only')}, updateProposalBody: async () => {throw Error('read-only')} });`;
+const plugin = `module.exports = ({options}) => ({ source: options.source, describe: () => ({read: ['request'], write: []}), list: async () => ({items: []}), get: async ref => ({kind: ref.kind, ref, id: ref.id}), create: async () => {throw Error('read-only')}, update: async () => {throw Error('read-only')} })`;
 test("an outside CommonJS Feed loads from relative path or package without a Host", async () => {
   const root = await mkdtemp(join(tmpdir(), "feed-plugin-"));
   try {
@@ -27,12 +29,17 @@ test("an outside CommonJS Feed loads from relative path or package without a Hos
         plugin: specifier,
         options: { source: "external" },
       });
-      assert.equal((await feed.getWorkItem("task-uuid")).id, "task-uuid");
-      assert.equal(
-        (await feed.getProposal("proposal-uuid")).workItemId,
-        "task-uuid",
+      const ref = {
+        source: "external",
+        kind: "request" as const,
+        id: "task-uuid",
+      };
+      assert.equal((await feed.get(ref)).ref.id, "task-uuid");
+      assert.deepEqual((await feed.list()).items, []);
+      await assert.rejects(
+        feed.create({ kind: "comment", parent: ref, body: "hi" }),
+        /read-only/,
       );
-      await assert.rejects(feed.addReply("task-uuid", "hi"), /read-only/);
     }
     assert.throws(
       () => loadFeed({ repoRoot: root, plugin: "./missing.cjs", options: {} }),
@@ -57,6 +64,51 @@ test("an outside CommonJS Feed loads from relative path or package without a Hos
           load: () => () => ({ source: "a" }),
         }),
       /invalid Feed/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("configured intake bundles named feeds and routes writes to a selected destination", async () => {
+  const root = await mkdtemp(join(tmpdir(), "feed-config-"));
+  try {
+    await writeFile(join(root, "feed.cjs"), plugin);
+    const config = {
+      ...DEFAULT_CONFIG,
+      work: {
+        feeds: {
+          a: { plugin: "./feed.cjs", options: { source: "a" } },
+          b: { plugin: "./feed.cjs", options: { source: "b" } },
+        },
+        intake: { plugin: "bundle" as const, members: ["a", "b"] },
+      },
+    };
+    const { intake, destinations } = await loadConfiguredFeed(
+      config,
+      {} as CommandRunner,
+      root,
+    );
+    assert.equal(destinations.get("a")?.source, "a");
+    assert.equal(destinations.get("b")?.source, "b");
+    assert.deepEqual((await intake.list()).items, []);
+    await assert.rejects(
+      intake.get({ source: "missing", kind: "request", id: "1" }),
+      /source/,
+    );
+    await assert.rejects(
+      loadConfiguredFeed(
+        {
+          ...config,
+          work: {
+            ...config.work,
+            intake: { plugin: "bundle", members: ["a", "unknown"] },
+          },
+        },
+        {} as CommandRunner,
+        root,
+      ),
+      /unknown/i,
     );
   } finally {
     await rm(root, { recursive: true, force: true });

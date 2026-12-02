@@ -13,6 +13,8 @@ export type {
   StatusUpdate,
   WorkflowStatus,
 } from "./types.ts";
-export { loadFeed } from "./factory.ts";
+export { loadFeed, loadConfiguredFeed } from "./factory.ts";
+export type { FeedConfig } from "./factory.ts";
 export { createGitHubFeed } from "./github.ts";
 export { createForgejoFeed } from "./forgejo.ts";
+export { bundleFeed } from "./bundle.ts";
