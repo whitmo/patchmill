@@ -1,8 +1,10 @@
+import { execFileSync } from "node:child_process";
+import { loadFeed } from "../../feed/factory.ts";
 import { bundleFeed } from "../../feed/bundle.ts";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import type {
   Feed,
@@ -331,5 +333,58 @@ test("a proposal cannot target a bundle whose created item belongs to a member s
     );
   } finally {
     await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test("held publication releases to a dstask proposal task without a hosted PR", async () => {
+  const root = await mkdtemp(join(tmpdir(), "feed-dstask-release-"));
+  try {
+    const checkout = join(root, "task-store");
+    await mkdir(checkout);
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", checkout, ...args]);
+    git("init", "-q", "-b", "pm-review");
+    git("config", "user.name", "Test");
+    git("config", "user.email", "example@example.invalid");
+    const feed = loadFeed({
+      repoRoot: root,
+      plugin: resolve(
+        import.meta.dirname,
+        "../../../extensions/dstask-feed/plugin.cjs",
+      ),
+      options: {
+        repo: checkout,
+        branch: "pm-review",
+        context: "pm-test",
+        source: "dstask:review",
+      },
+    });
+    const calls: string[] = [];
+    const publication = new FeedPublication(root, [feed], {
+      hasUncommittedChanges: async () => false,
+      pushPlanningHead: async (_worktree: string, value: string) => {
+        calls.push(value);
+      },
+    } as ConstructorParameters<typeof FeedPublication>[2]);
+    await publication.recordProposal(origin.ref, branch, "Review this branch", {
+      ...route,
+      destination: feed.source,
+    });
+    const created = await publication.releaseProposal(origin.ref);
+    assert.equal(created.kind, "proposal");
+    assert.equal(created.ref.source, feed.source);
+    assert.deepEqual(calls, [branch]);
+    assert.equal((await feed.get(created.ref)).body, created.body);
+    assert.equal(
+      (await publication.releaseProposal(origin.ref)).ref.id,
+      created.ref.id,
+    );
+    assert.equal(
+      (await feed.list()).items.filter((item) => item.kind === "proposal")
+        .length,
+      1,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
