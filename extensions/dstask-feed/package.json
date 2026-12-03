@@ -1,0 +1,13 @@
+{
+  "name": "patchmill-dstask-feed",
+  "version": "0.1.0",
+  "description": "UUID-safe dstask Feed extension for Patchmill",
+  "main": "plugin.cjs",
+  "private": true,
+  "scripts": {
+    "test": "node --test *.test.cjs"
+  },
+  "dependencies": {
+    "yaml": "^2.8.1"
+  }
+}

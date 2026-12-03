@@ -2,6 +2,7 @@ import { WORKFLOW_STATUSES } from "../kernel/workflow-state.ts";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { HostProviderId } from "../host/types.ts";
+import { parseWork, type WorkConfig } from "./work.ts";
 
 export const CONFIG_FILE = "patchmill.config.json";
 export type LabelsConfig = {
@@ -12,8 +13,15 @@ export type LabelsConfig = {
   unsuitable: string;
 };
 export type PatchmillConfig = {
+  work?: WorkConfig;
   cleanupHook?: string;
-  host: { provider: HostProviderId; login: string; trustedAuthors: string[] };
+  host: {
+    provider: HostProviderId;
+    login: string;
+    trustedAuthors: string[];
+    plugin?: string;
+    pluginOptions?: Record<string, string>;
+  };
   labels: LabelsConfig;
   paths: {
     specsDir: string;
@@ -118,10 +126,13 @@ type Kind =
   | "boolean"
   | "string[]"
   | "string|null"
-  | "number|null";
+  | "number|null"
+  | "string-map";
 const schema: { path: string; kind: Kind }[] = [
   { path: "cleanupHook", kind: "string" },
   { path: "host.provider", kind: "string" },
+  { path: "host.plugin", kind: "string" },
+  { path: "host.pluginOptions", kind: "string-map" },
   { path: "host.login", kind: "string" },
   { path: "host.trustedAuthors", kind: "string[]" },
   { path: "labels.ready", kind: "string" },
@@ -235,6 +246,11 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 function matches(value: unknown, kind: Kind): boolean {
+  if (kind === "string-map")
+    return (
+      isObject(value) &&
+      Object.values(value).every((item) => typeof item === "string")
+    );
   if (kind === "string[]") {
     return (
       Array.isArray(value) && value.every((item) => typeof item === "string")
@@ -305,7 +321,15 @@ export function parseConfig(raw: unknown): PatchmillConfig {
       }
     }
   }
-  walk(raw, config, "");
+  const { work, ...legacy } = raw;
+  walk(legacy, config, "");
+  if ("work" in raw) {
+    try {
+      config.work = parseWork(work);
+    } catch (error) {
+      throw new ConfigError((error as Error).message);
+    }
+  }
   checkRun(config.run);
   checkPi(config.pi);
   // Preserve diagnostic priority independently of status display order.

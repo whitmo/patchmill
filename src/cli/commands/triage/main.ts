@@ -1,4 +1,9 @@
 import { loadConfig } from "../../../config/config.ts";
+import { workMode } from "../../../config/work.ts";
+import { feedKey, parseFeedKey, type FeedRef } from "../../../feed/types.ts";
+import { feedItems } from "../../../feed/paging.ts";
+import { triageFeedItem } from "../../../kernel/feed/triage.ts";
+import { createFeedRuntime } from "../run-once/feed.ts";
 import { createHost } from "../../../host/factory.ts";
 import { createWorkflowState } from "../../../kernel/workflow-factory.ts";
 import { runTriage, type TriageOptions } from "../../../kernel/triage.ts";
@@ -7,7 +12,7 @@ import type { CliOutput } from "../../main.ts";
 import { resolveBundledPiCommand } from "../../pi-cli.ts";
 import { createTriageProgressReporter } from "./progress-output.ts";
 
-const HELP = `Usage: patchmill triage [--issue N] [--dry-run]
+const HELP = `Usage: patchmill triage [--issue N | --item FEED_KEY] [--dry-run]
 Classify candidate issues. Use --issue to triage any issue without a linked open pull request.
 Use --dry-run to print the label and comment without applying them.`;
 
@@ -16,14 +21,20 @@ type Options = {
   output?: CliOutput;
   repoRoot?: string;
   runTriage?: typeof runTriage;
+  createFeedRuntime?: typeof createFeedRuntime;
 };
 
-function parseArgs(args: string[]): TriageOptions {
-  const options: TriageOptions = {};
+function parseArgs(args: string[]): TriageOptions & { item?: FeedRef } {
+  const options: TriageOptions & { item?: FeedRef } = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--dry-run") options.dryRun = true;
-    else if (arg === "--issue") {
+    else if (arg === "--item") {
+      const value = args[++i];
+      if (options.item || !value)
+        throw new Error("Use --item with a Feed key.");
+      options.item = parseFeedKey(value);
+    } else if (arg === "--issue") {
       const value = args[++i];
       if (
         options.issue !== undefined ||
@@ -55,6 +66,30 @@ export async function main(
     const runOptions = parseArgs(args);
     const repoRoot = options.repoRoot ?? process.cwd();
     const config = await loadConfig(repoRoot);
+    if (workMode(config) === "feed") {
+      if (runOptions.issue !== undefined)
+        throw new Error("Feed triage requires --item, not --issue.");
+      const runtime = await (options.createFeedRuntime ?? createFeedRuntime)(
+        config,
+        repoRoot,
+        options.runner ?? runCommand,
+      );
+      const items = runOptions.item
+        ? [await runtime.feed.get(runOptions.item)]
+        : await feedItems(runtime.feed);
+      for (const item of items) {
+        const decision = await triageFeedItem(item, [], {});
+        if (!runOptions.dryRun) {
+          await runtime.queue.ingest([item]);
+          if (decision === "defer")
+            await runtime.queue.decide(item.ref, item.revision, "defer");
+        }
+        output.stdout(`${decision}: ${feedKey(item.ref)}`);
+      }
+      return 0;
+    }
+    if (runOptions.item)
+      throw new Error("--item requires Feed mode (work.mode=feed).");
     const host = createHost(config, options.runner ?? runCommand, repoRoot);
     const check = await host.checkCli();
     if (!check.ok) throw new Error(check.message);

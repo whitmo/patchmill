@@ -104,6 +104,11 @@ patchmill triage                      # label the open issues
 patchmill run-once                    # take one ready issue to a pull request
 ```
 
+Host mode remains the default, including for existing configurations. For opaque
+IDs and an explicitly held proposal route, see the experimental
+[Feed-mode operator guide](docs/devops/feed-adapters.md). It is opt-in and does
+not convert Host issue state.
+
 `auth` asks for an authentication method, a provider, and a default model. It
 saves them in the Pi agent directory of the repository. Then it sends a real
 prompt to the provider and returns to your shell. `doctor` and

@@ -926,3 +926,43 @@ test("forgejo commentIssue rejects malformed JSON", async () => {
     /tea returned invalid JSON/,
   );
 });
+
+test("Forgejo Feed PR comment listing keeps review identities", async () => {
+  const comment = (id: number) => ({
+    id,
+    html_url: `https://forgejo.test/comment/${id}`,
+    user: { login: "sam" },
+    body: "text",
+    created_at: "2026-01-01",
+  });
+  const runner = recordingRunner([
+    { match: /^git /, result: { stdout: "git@forgejo.test:o/repo.git" } },
+    {
+      match: /issues\/9\/comments\?page=1/,
+      result: { stdout: JSON.stringify([comment(11)]) },
+    },
+    {
+      match: /pulls\/9\/reviews\?page=1/,
+      result: { stdout: JSON.stringify([comment(12)]) },
+    },
+    {
+      match: /pulls\/9\/comments\?page=1/,
+      result: { stdout: JSON.stringify([comment(13)]) },
+    },
+    { match: /page=2/, result: { stdout: "[]" } },
+  ]);
+  const host = new ForgejoHost({
+    runner,
+    repoRoot: "/repo",
+    login: "operator",
+    instance: "https://forgejo.test",
+  });
+  assert.deepEqual(
+    (await host.feedPullComments(9)).map(({ category, id }) => [category, id]),
+    [
+      ["discussion", "11"],
+      ["review", "12"],
+      ["inline", "13"],
+    ],
+  );
+});

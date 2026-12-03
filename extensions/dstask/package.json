@@ -1,0 +1,9 @@
+{
+  "name": "patchmill-dstask",
+  "version": "0.1.0",
+  "private": true,
+  "main": "plugin.cjs",
+  "scripts": {
+    "test": "node --test plugin.test.cjs"
+  }
+}

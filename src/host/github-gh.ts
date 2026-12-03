@@ -17,6 +17,7 @@ import type {
   SyncedComment,
 } from "./types.ts";
 import { originRepository } from "./origin.ts";
+import type { FeedCreate, FeedUpdate } from "../feed/types.ts";
 import { parseGitHubOpenPullRequests } from "./github-open-pulls.ts";
 
 type RawIssue = Omit<Issue, "labels" | "author" | "comments" | "state"> & {
@@ -96,6 +97,34 @@ const mapPullRequest = (raw: RawPullRequest): PullRequest => ({
       : null,
   headBranch: raw.headRefName,
   baseBranch: raw.baseRefName,
+});
+type ApiPull = {
+  number: number;
+  html_url: string;
+  state: string;
+  merged_at: string | null;
+  draft: boolean;
+  body: string | null;
+  head: { ref: string; repo: { full_name: string } | null };
+  base: { ref: string };
+  title?: string;
+  user?: { login: string };
+  created_at?: string;
+};
+const mapApiPull = (
+  pr: ApiPull,
+): PullRequest & { title: string; author: string; createdAt: string } => ({
+  number: pr.number,
+  title: pr.title ?? `Pull request #${pr.number}`,
+  author: pr.user?.login ?? "",
+  createdAt: pr.created_at ?? "",
+  url: pr.html_url,
+  state: pr.merged_at ? "merged" : pr.state === "open" ? "open" : "closed",
+  draft: pr.draft,
+  body: pr.body ?? "",
+  headRepository: pr.head.repo?.full_name ?? null,
+  headBranch: pr.head.ref,
+  baseBranch: pr.base.ref,
 });
 const mapRepository = (raw: RawRepository): Repository => {
   const slash = raw.nameWithOwner.indexOf("/");
@@ -213,6 +242,289 @@ export class GitHubHost implements Host, RepositorySetupHost {
     });
   }
 
+  async feedRepositoryUrl(): Promise<string> {
+    const raw = parseJson(
+      (await this.ghOk(["repo", "view", "--json", "url"])).stdout,
+      "gh repo URL",
+    ) as { url?: unknown };
+    if (typeof raw.url !== "string") throw new Error("gh repo URL missing");
+    return raw.url;
+  }
+  /** Feed-only REST detail; rejects PRs and pages stable comment identities. */
+  async feedIssue(n: number) {
+    const raw = parseJson(
+      (await this.ghOk(["api", `repos/{owner}/{repo}/issues/${n}`])).stdout,
+      "gh api issue",
+    ) as ApiIssue;
+    if (raw.pull_request) throw new Error(`Issue #${n} is a pull request`);
+    if (raw.number !== n) throw new Error(`Issue #${n} has wrong id`);
+    const pages = parseJson(
+      (
+        await this.ghOk([
+          "api",
+          "--paginate",
+          "--slurp",
+          `repos/{owner}/{repo}/issues/${n}/comments?per_page=100`,
+        ])
+      ).stdout,
+      "gh api issue comments",
+    ) as {
+      id: number;
+      html_url: string;
+      user: { login: string };
+      body: string;
+      created_at: string;
+    }[][];
+    if (!Array.isArray(pages) || !pages.every(Array.isArray))
+      throw new Error("Invalid comment pages");
+    return {
+      ...mapIssue({
+        ...raw,
+        body: raw.body ?? "",
+        author: raw.user,
+        url: raw.html_url,
+        createdAt: raw.created_at,
+        comments: [],
+      }),
+      comments: pages.flat().map((c) => ({
+        id: String(c.id),
+        url: c.html_url,
+        author: c.user.login,
+        body: c.body,
+        createdAt: c.created_at,
+      })),
+    };
+  }
+  /** Feed-only all-state, paged proposal enumeration. */
+  async feedPulls(): Promise<
+    (PullRequest & { title: string; author: string; createdAt: string })[]
+  > {
+    const pages = parseJson(
+      (
+        await this.ghOk([
+          "api",
+          "--paginate",
+          "--slurp",
+          "repos/{owner}/{repo}/pulls?state=all&per_page=100",
+        ])
+      ).stdout,
+      "gh api pulls",
+    ) as ApiPull[][];
+    if (!Array.isArray(pages) || !pages.every(Array.isArray))
+      throw new Error("Invalid pull pages");
+    return pages.flat().map(mapApiPull);
+  }
+  /** Feed-only PR discussion, submitted reviews and inline comments. */
+  async feedPullComments(n: number) {
+    type Raw = {
+      id: number;
+      html_url: string;
+      user: { login: string };
+      body: string | null;
+      created_at: string;
+    };
+    async function pages(host: GitHubHost, endpoint: string): Promise<Raw[]> {
+      const raw: unknown = parseJson(
+        (await host.ghOk(["api", "--paginate", "--slurp", endpoint])).stdout,
+        "gh api pull comments",
+      );
+      if (!Array.isArray(raw) || !raw.every(Array.isArray))
+        throw new Error("Invalid Feed pull comment pages");
+      return raw.flat() as Raw[];
+    }
+    const prefix = `repos/{owner}/{repo}/`;
+    const endpoints = [
+      ["discussion", `issues/${n}/comments?per_page=100`],
+      ["review", `pulls/${n}/reviews?per_page=100`],
+      ["inline", `pulls/${n}/comments?per_page=100`],
+    ] as const;
+    const comments: {
+      id: string;
+      category: "discussion" | "review" | "inline";
+      author: string;
+      body: string;
+      createdAt: string;
+      url?: string;
+    }[] = [];
+    for (const [category, endpoint] of endpoints) {
+      for (const raw of await pages(this, `${prefix}${endpoint}`)) {
+        if (
+          !Number.isSafeInteger(raw.id) ||
+          !raw.user?.login ||
+          typeof raw.body !== "string"
+        )
+          throw new Error("Invalid Feed pull comment");
+        if (category === "review" && !raw.body.trim()) continue;
+        comments.push({
+          id: String(raw.id),
+          category,
+          author: raw.user.login,
+          body: raw.body,
+          createdAt: raw.created_at,
+          url: raw.html_url,
+        });
+      }
+    }
+    return comments;
+  }
+  private async feedWrite(
+    method: "POST" | "PATCH",
+    endpoint: string,
+    data: object,
+  ): Promise<unknown> {
+    const result = await this.ghOk(
+      ["api", "--method", method, endpoint, "--input", "-"],
+      { stdin: JSON.stringify(data) },
+    );
+    return parseJson(result.stdout, `gh api ${method} ${endpoint}`);
+  }
+  async feedCreateIssue(title: string, body: string): Promise<Issue> {
+    const raw = (await this.feedWrite("POST", "repos/{owner}/{repo}/issues", {
+      title,
+      body,
+    })) as ApiIssue;
+    if (
+      !Number.isSafeInteger(raw.number) ||
+      raw.number <= 0 ||
+      raw.pull_request
+    )
+      throw new Error("gh api issue creation returned no issue ID");
+    return mapIssue({
+      ...raw,
+      body: raw.body ?? "",
+      author: raw.user,
+      url: raw.html_url,
+      createdAt: raw.created_at,
+      comments: [],
+    });
+  }
+  async feedCreateComment(n: number, body: string) {
+    const raw = (await this.feedWrite(
+      "POST",
+      `repos/{owner}/{repo}/issues/${n}/comments`,
+      { body },
+    )) as {
+      id?: number;
+      html_url?: string;
+      user?: { login: string };
+      body?: string;
+      created_at?: string;
+    };
+    if (
+      !Number.isSafeInteger(raw.id) ||
+      !raw.html_url ||
+      !raw.user?.login ||
+      !raw.created_at
+    )
+      throw new Error("gh api comment creation returned no stable identity");
+    return {
+      id: String(raw.id),
+      url: raw.html_url,
+      author: raw.user.login,
+      body: raw.body ?? body,
+      createdAt: raw.created_at,
+    };
+  }
+  async feedUpdateComment(refId: string, body: string) {
+    const match = /^(issue|inline):([1-9]\d*)$/.exec(refId);
+    if (!match) throw new Error("Unsupported Feed comment update identity");
+    const endpoint = match[1] === "issue" ? "issues" : "pulls";
+    const raw = (await this.feedWrite(
+      "PATCH",
+      `repos/{owner}/{repo}/${endpoint}/comments/${match[2]}`,
+      { body },
+    )) as {
+      id?: number;
+      html_url?: string;
+      user?: { login: string };
+      body?: string;
+      created_at?: string;
+    };
+    if (
+      String(raw.id) !== match[2] ||
+      !raw.html_url ||
+      !raw.user?.login ||
+      !raw.created_at
+    )
+      throw new Error("gh api comment update returned wrong identity");
+    return {
+      id: match[2],
+      url: raw.html_url,
+      author: raw.user.login,
+      body: raw.body ?? body,
+      createdAt: raw.created_at,
+    };
+  }
+  async feedCreatePull(input: Extract<FeedCreate, { kind: "proposal" }>) {
+    if (
+      !/^[^/\s]+\/[^/\s]+$/.test(input.headRepository) ||
+      !input.headBranch.trim()
+    )
+      throw new Error("Invalid Feed proposal head repository or branch");
+    const head = `${input.headRepository.split("/")[0]}:${input.headBranch}`;
+    const raw = (await this.feedWrite("POST", "repos/{owner}/{repo}/pulls", {
+      title: input.title,
+      body: input.body,
+      head,
+      base: input.baseBranch,
+      draft: input.draft,
+    })) as ApiPull;
+    if (!Number.isSafeInteger(raw.number) || raw.number <= 0)
+      throw new Error("gh api pull creation returned no PR ID");
+    return mapApiPull(raw);
+  }
+  async feedUpdateIssue(n: number, change: FeedUpdate): Promise<Issue> {
+    const raw = (await this.feedWrite(
+      "PATCH",
+      `repos/{owner}/{repo}/issues/${n}`,
+      {
+        ...(change.body !== undefined ? { body: change.body } : {}),
+        ...(change.state !== undefined ? { state: change.state } : {}),
+      },
+    )) as ApiIssue;
+    if (raw.number !== n || raw.pull_request)
+      throw new Error("gh api issue update returned wrong ID");
+    return mapIssue({
+      ...raw,
+      body: raw.body ?? "",
+      author: raw.user,
+      url: raw.html_url,
+      createdAt: raw.created_at,
+      comments: [],
+    });
+  }
+  async feedUpdatePull(n: number, change: FeedUpdate) {
+    if (change.draft === true || change.state === "merged")
+      throw new Error("Unsupported Feed proposal lifecycle change");
+    if (
+      change.body === undefined &&
+      change.state === undefined &&
+      change.draft === undefined
+    )
+      throw new Error("Unsupported empty Feed proposal update");
+    if (change.body !== undefined || change.state !== undefined)
+      await this.feedWrite("PATCH", `repos/{owner}/{repo}/pulls/${n}`, {
+        ...(change.body !== undefined ? { body: change.body } : {}),
+        ...(change.state !== undefined ? { state: change.state } : {}),
+      });
+    if (change.draft === false) {
+      const current = await this.feedPull(n);
+      if (!current.draft) return current;
+      await this.ghOk(["pr", "ready", String(n)]);
+    }
+    return this.feedPull(n);
+  }
+  async feedPull(
+    n: number,
+  ): Promise<
+    PullRequest & { title: string; author: string; createdAt: string }
+  > {
+    const raw = parseJson(
+      (await this.ghOk(["api", `repos/{owner}/{repo}/pulls/${n}`])).stdout,
+      "gh api pull",
+    ) as ApiPull;
+    return mapApiPull(raw);
+  }
   async viewIssue(n: number): Promise<Issue> {
     const result = await this.ghOk([
       "issue",

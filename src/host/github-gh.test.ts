@@ -947,3 +947,162 @@ test("github commentIssue rejects malformed JSON", async () => {
     /gh api comment returned invalid JSON/,
   );
 });
+
+test("Feed PR comments retain discussion, review and inline identities", async () => {
+  const raw = (id: number) => ({
+    id,
+    html_url: `https://github.com/comment/${id}`,
+    user: { login: "sam" },
+    body: "text",
+    created_at: "2026-01-01",
+  });
+  const runner = recordingRunner([
+    {
+      match: /issues\/9\/comments/,
+      result: { stdout: JSON.stringify([[raw(11)]]) },
+    },
+    {
+      match: /pulls\/9\/reviews/,
+      result: { stdout: JSON.stringify([[raw(12)]]) },
+    },
+    {
+      match: /pulls\/9\/comments/,
+      result: { stdout: JSON.stringify([[raw(13)]]) },
+    },
+  ]);
+  const comments = await new GitHubHost({
+    runner,
+    repoRoot: "/repo",
+  }).feedPullComments(9);
+  assert.deepEqual(
+    comments.map(({ id, category }) => [id, category]),
+    [
+      ["11", "discussion"],
+      ["12", "review"],
+      ["13", "inline"],
+    ],
+  );
+  assert.equal(runner.calls.length, 3);
+});
+
+test("Feed GitHub writes return native identities and pass JSON through stdin", async () => {
+  const issue = {
+    number: 55,
+    title: "Task",
+    body: "text",
+    state: "open",
+    labels: [],
+    html_url: "https://github.com/o/repo/issues/55",
+    user: { login: "sam" },
+    created_at: "2026-01-01",
+  };
+  const comment = {
+    id: 456,
+    html_url: "https://github.com/o/repo/issues/55#issuecomment-456",
+    body: "hello",
+    user: { login: "sam" },
+    created_at: "2026-01-02",
+  };
+  const pr = {
+    number: 57,
+    html_url: "https://github.com/o/repo/pull/57",
+    state: "open",
+    merged_at: null,
+    draft: true,
+    title: "Change",
+    body: "code",
+    user: { login: "sam" },
+    created_at: "2026-01-03",
+    head: { ref: "agent/issue-55-test", repo: { full_name: "o/code" } },
+    base: { ref: "main" },
+  };
+  const runner = recordingRunner([
+    {
+      match: /api --method POST .*\/issues --input -/,
+      result: { stdout: JSON.stringify(issue) },
+    },
+    {
+      match: /api --method POST .*\/issues\/55\/comments --input -/,
+      result: { stdout: JSON.stringify(comment) },
+    },
+    {
+      match: /api --method POST .*\/pulls --input -/,
+      result: { stdout: JSON.stringify(pr) },
+    },
+  ]);
+  const host = new GitHubHost({ runner, repoRoot: "/repo" });
+  assert.equal((await host.feedCreateIssue("Task", "text")).number, 55);
+  assert.equal((await host.feedCreateComment(55, "hello")).id, "456");
+  assert.equal(
+    (
+      await host.feedCreatePull({
+        kind: "proposal",
+        request: { source: "s", kind: "request", id: "55" },
+        title: "Change",
+        body: "code",
+        headRepository: "o/code",
+        headBranch: "agent/issue-55-test",
+        baseBranch: "main",
+        draft: true,
+      })
+    ).number,
+    57,
+  );
+  assert.equal(
+    JSON.parse(String(runner.options[2]?.stdin)).head,
+    "o:agent/issue-55-test",
+  );
+});
+
+test("Feed GitHub comment edits use the correct endpoint and reject reviews", async () => {
+  const comment = {
+    id: 456,
+    html_url: "https://github.com/c/456",
+    user: { login: "sam" },
+    body: "changed",
+    created_at: "2026-01-02",
+  };
+  const runner = recordingRunner([
+    {
+      match: /api --method PATCH .*\/issues\/comments\/456 --input -/,
+      result: { stdout: JSON.stringify(comment) },
+    },
+  ]);
+  const host = new GitHubHost({ runner, repoRoot: "/repo" });
+  assert.equal(
+    (await host.feedUpdateComment("issue:456", "changed")).id,
+    "456",
+  );
+  await assert.rejects(
+    host.feedUpdateComment("review:9:7", "bad"),
+    /unsupported/i,
+  );
+  assert.equal(runner.calls.length, 1);
+});
+
+test("Feed publication retry does not ready a PR that is already published", async () => {
+  const pr = {
+    number: 9,
+    html_url: "https://github.com/o/repo/pull/9",
+    state: "open",
+    merged_at: null,
+    draft: false,
+    title: "Ready",
+    body: "code",
+    user: { login: "sam" },
+    created_at: "2026-01-01",
+    head: { ref: "agent/issue-7-work", repo: { full_name: "o/code" } },
+    base: { ref: "main" },
+  };
+  const runner = recordingRunner([
+    {
+      match: /api repos\/\{owner\}\/\{repo\}\/pulls\/9$/,
+      result: { stdout: JSON.stringify(pr) },
+    },
+  ]);
+  const host = new GitHubHost({ runner, repoRoot: "/repo" });
+  assert.equal((await host.feedUpdatePull(9, { draft: false })).draft, false);
+  assert.deepEqual(runner.calls, [
+    ["gh", "api", "repos/{owner}/{repo}/pulls/9"],
+  ]);
+});

@@ -1,4 +1,8 @@
 import { loadConfig } from "../../../config/config.ts";
+import { workMode } from "../../../config/work.ts";
+import { feedItems } from "../../../feed/paging.ts";
+import { runOneFeedItem } from "../../../kernel/feed/run.ts";
+import { createFeedRuntime, feedProposalRoute } from "../run-once/feed.ts";
 import { createHost } from "../../../host/factory.ts";
 import { createKernelGit } from "../../../kernel/git.ts";
 import type { CommandRunner } from "../../../process/command.ts";
@@ -18,6 +22,8 @@ export async function createServeSource(input: {
   repoRoot: string;
   runner: CommandRunner;
   warn: (message: string) => void;
+  createFeedRuntime?: typeof createFeedRuntime;
+  runOneFeedItem?: typeof runOneFeedItem;
 }): Promise<{
   source: RunDataSource;
   sessions?: SessionHub;
@@ -26,6 +32,41 @@ export async function createServeSource(input: {
   // Sample data stays view only: it has no Session hub and no presence.
   if (input.sample) return { source: createSampleRunDataSource() };
   const config = await loadConfig(input.repoRoot);
+  if (workMode(config) === "feed") {
+    const runtime = await (input.createFeedRuntime ?? createFeedRuntime)(
+      config,
+      input.repoRoot,
+      input.runner,
+    );
+    return {
+      source: {
+        async snapshot() {
+          return {
+            repository: { name: "Feed", url: "" },
+            source: "live" as const,
+            revision: "feed",
+            syncedAt: null,
+            sessions: false,
+            issues: [],
+            details: {},
+          };
+        },
+        subscribe: () => () => {},
+        feed: {
+          list: () => feedItems(runtime.feed),
+          get: (ref) => runtime.feed.get(ref),
+          async run(ref, choices) {
+            const item = await runtime.feed.get(ref);
+            const route = await feedProposalRoute(runtime, item, choices);
+            return (input.runOneFeedItem ?? runOneFeedItem)(ref, runtime, {
+              route,
+            });
+          },
+          release: (ref) => runtime.publication.releaseProposal(ref),
+        },
+      },
+    };
+  }
   const host = createHost(config, input.runner, input.repoRoot);
   const repository = await host.repository();
   const slug = `${repository.owner}/${repository.repo}`;

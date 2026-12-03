@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { setResponseHeaders } from "./response-headers.ts";
 import { readWebAsset, publicPath } from "./assets.ts";
 import { apiResponse } from "./api.ts";
+import { serveFeedRoute } from "./feed-routes.ts";
 import { issueEventsPath, serveIssueEvents } from "./event-stream.ts";
 import type { RunDataSource } from "./run-data.ts";
 import type { ServeAuth } from "./auth.ts";
@@ -79,6 +80,17 @@ export function createRequestHandler({
           401,
           "Open the link printed by patchmill serve.",
         );
+      if (target.startsWith("/api/feed/")) {
+        const result = await serveFeedRoute(target, method, source.feed);
+        if (result.allow) res.setHeader("Allow", result.allow);
+        return send(
+          res,
+          method,
+          result.status,
+          JSON.stringify(result.body),
+          "application/json; charset=utf-8",
+        );
+      }
       const path = publicPath(target);
       if (path === null) return send(res, method, 404, "Not found.");
       const rawNumber = issueEventsPath(path);

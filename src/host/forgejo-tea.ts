@@ -40,6 +40,8 @@ type RawPull = {
   draft?: boolean;
   title: string;
   body: string | null;
+  user?: { login: string };
+  created_at?: string;
   head: {
     ref: string;
     /** The branch name; Forgejo keeps it here after it deletes the branch. */
@@ -99,14 +101,19 @@ export class ForgejoHost implements Host, RepositorySetupHost {
   private readonly runner: CommandRunner;
   private readonly repoRoot: string;
   private readonly login: string;
+  private readonly originPath: string | undefined;
   constructor(options: {
     runner: CommandRunner;
     repoRoot: string;
     login: string;
+    instance?: string;
   }) {
     this.runner = options.runner;
     this.repoRoot = options.repoRoot;
     this.login = options.login;
+    this.originPath = options.instance
+      ? new URL(options.instance).pathname
+      : undefined;
   }
   private async run(args: string[], withLogin = true) {
     const argv = [
@@ -118,7 +125,10 @@ export class ForgejoHost implements Host, RepositorySetupHost {
     return result;
   }
   private async slug(target?: RepositoryTarget): Promise<string> {
-    return target?.slug ?? originRepository(this.runner, this.repoRoot);
+    return (
+      target?.slug ??
+      originRepository(this.runner, this.repoRoot, this.originPath)
+    );
   }
   private async scoped(args: string[], target?: RepositoryTarget) {
     return this.run([...args, "--repo", await this.slug(target)]);
@@ -207,6 +217,111 @@ export class ForgejoHost implements Host, RepositorySetupHost {
         createdAt: raw.created_at,
       };
     });
+  }
+  /** A short page can still have successors when the server caps page size. */
+  private async feedPages<T>(endpoint: string): Promise<T[]> {
+    const entries: T[] = [];
+    for (let page = 1; ; page++) {
+      const batch = await this.api<T[]>(
+        `${endpoint}${endpoint.includes("?") ? "&" : "?"}page=${page}&limit=50`,
+      );
+      if (!Array.isArray(batch))
+        throw new Error("tea returned a non-array Feed page");
+      if (!batch.length) return entries;
+      entries.push(...batch);
+    }
+  }
+  async feedRepositoryUrl(): Promise<string> {
+    const raw = await this.api<{ html_url?: unknown }>("/repos/{owner}/{repo}");
+    if (typeof raw.html_url !== "string")
+      throw new Error("tea repository URL missing");
+    return raw.html_url;
+  }
+  /** Feed-only issue detail with stable, paged reply IDs. */
+  async feedIssue(n: number) {
+    const raw = await this.api<RawIssue>(`/repos/{owner}/{repo}/issues/${n}`);
+    if (raw.pull_request) throw new Error(`Issue #${n} is a pull request`);
+    if (raw.number !== n) throw new Error(`Issue #${n} has wrong id`);
+    const comments = await this.feedPages<RawComment & { id: number }>(
+      `/repos/{owner}/{repo}/issues/${n}/comments`,
+    );
+    return {
+      ...mapIssue(raw),
+      comments: comments.map((comment) => ({
+        id: String(comment.id),
+        author: comment.user.login,
+        body: comment.body,
+        createdAt: comment.created_at,
+        url: comment.html_url,
+      })),
+    };
+  }
+  async feedPulls(): Promise<
+    (PullRequest & { title: string; author: string; createdAt: string })[]
+  > {
+    return (
+      await this.feedPages<RawPull>("/repos/{owner}/{repo}/pulls?state=all")
+    ).map((raw) => ({
+      ...mapPull(raw),
+      title: raw.title,
+      author: raw.user?.login ?? "",
+      createdAt: raw.created_at ?? "",
+    }));
+  }
+  async feedPullComments(n: number) {
+    type Raw = {
+      id: number;
+      html_url: string;
+      user: { login: string };
+      body: string | null;
+      created_at: string;
+    };
+    const endpoints = [
+      ["discussion", `/repos/{owner}/{repo}/issues/${n}/comments`],
+      ["review", `/repos/{owner}/{repo}/pulls/${n}/reviews`],
+      ["inline", `/repos/{owner}/{repo}/pulls/${n}/comments`],
+    ] as const;
+    const comments: {
+      id: string;
+      category: "discussion" | "review" | "inline";
+      author: string;
+      body: string;
+      createdAt: string;
+      url?: string;
+    }[] = [];
+    for (const [category, endpoint] of endpoints) {
+      for (const raw of await this.feedPages<Raw>(endpoint)) {
+        if (
+          !Number.isSafeInteger(raw.id) ||
+          !raw.user?.login ||
+          typeof raw.body !== "string"
+        )
+          throw new Error("Invalid Forgejo Feed pull comment");
+        if (category === "review" && !raw.body.trim()) continue;
+        comments.push({
+          id: String(raw.id),
+          category,
+          author: raw.user.login,
+          body: raw.body,
+          createdAt: raw.created_at,
+          url: raw.html_url,
+        });
+      }
+    }
+    return comments;
+  }
+  async feedPull(
+    n: number,
+  ): Promise<
+    PullRequest & { title: string; author: string; createdAt: string }
+  > {
+    const raw = await this.api<RawPull>(`/repos/{owner}/{repo}/pulls/${n}`);
+    return {
+      ...mapPull(raw),
+      title: raw.title,
+      author: raw.user?.login ?? "",
+      createdAt: raw.created_at ?? "",
+    };
   }
   async viewIssue(n: number): Promise<Issue> {
     const raw = await this.api<RawIssue>(`/repos/{owner}/{repo}/issues/${n}`);
@@ -343,7 +458,7 @@ export class ForgejoHost implements Host, RepositorySetupHost {
     ]);
   }
   async pushRepository(): Promise<string> {
-    return originRepository(this.runner, this.repoRoot);
+    return originRepository(this.runner, this.repoRoot, this.originPath);
   }
   async listOpenPullRequests(): Promise<PullRequest[]> {
     return (
